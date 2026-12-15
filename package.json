@@ -66,7 +66,7 @@
     "css-what": "^8.1.0"
   },
   "dependencies": {
-    "@milkdown/crepe": "^7.22.1",
+    "@milkdown/crepe": "^7.25.0",
     "@milkdown/kit": "^7.22.1",
     "@mozilla/readability": "^0.6.0",
     "chokidar": "^5.0.0",
