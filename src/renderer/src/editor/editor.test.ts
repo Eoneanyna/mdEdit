@@ -74,14 +74,12 @@ describe('编辑器序列化保真', () => {
     })
   })
 
-  it('宽表格分隔行归一为列宽(CJK 感知),单元格按显示宽度补齐', async () => {
+  it('宽表格打开后原样保留,分隔行与单元格空格风格不被改写', async () => {
     await withCrepeEditor('', (editor) => {
-      editor.setMarkdown(
+      const source =
         '| 里程碑 | 内容             | 状态 |\n| ------ | ---------------- | ---- |\n| M1     | 脚手架           | 完成 |\n'
-      )
-      expect(editor.getMarkdown()).toBe(
-        '| 里程碑 | 内容   | 状态 |\n| ------ | ------ | ---- |\n| M1     | 脚手架 | 完成 |\n'
-      )
+      editor.setMarkdown(source)
+      expect(editor.getMarkdown()).toBe(source)
     })
   })
 

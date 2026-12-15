@@ -1,8 +1,9 @@
-import type { Node as ProseNode } from '@milkdown/kit/prose/model'
+import type { Mark, Node as ProseNode } from '@milkdown/kit/prose/model'
 import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { $prose } from '@milkdown/kit/utils'
+import { findTextMatches } from './text-match'
 
 export interface SearchMatch {
   from: number
@@ -17,10 +18,14 @@ export interface SearchSnapshot {
 
 interface SearchState {
   query: string
-  matches: SearchMatch[]
+  matches: InternalSearchMatch[]
   /** 当前命中的下标,从 0 开始 */
   index: number
   decorations: DecorationSet
+}
+
+interface InternalSearchMatch extends SearchMatch {
+  marks: readonly Mark[]
 }
 
 interface SearchMeta {
@@ -37,24 +42,73 @@ const EMPTY: SearchState = {
 
 export const searchKey = new PluginKey<SearchState>('mdedit-search')
 
-/**
- * 在文档中查找。
- * 局限:逐个文本节点扫描,因此跨样式边界的词(例如"重**点**")不会被匹配到 ——
- * 这类文本在文档模型里本就是分开的两个节点。
- */
-function findMatches(doc: ProseNode, query: string): SearchMatch[] {
+const INLINE_BOUNDARY = '\uFFFC'
+
+interface TextSegment {
+  textStart: number
+  textEnd: number
+  pos: number
+  marks: readonly Mark[]
+}
+
+function findSegment(segments: TextSegment[], offset: number, isEnd: boolean): TextSegment | undefined {
+  for (const segment of segments) {
+    if (isEnd) {
+      if (offset > segment.textStart && offset <= segment.textEnd) return segment
+    } else if (offset >= segment.textStart && offset < segment.textEnd) {
+      return segment
+    }
+  }
+  return undefined
+}
+
+function findInTextblock(
+  node: ProseNode,
+  pos: number,
+  query: string,
+  matches: InternalSearchMatch[]
+): void {
+  let flat = ''
+  const segments: TextSegment[] = []
+
+  node.forEach((child, offset) => {
+    const childPos = pos + 1 + offset
+    if (child.isText && child.text) {
+      const textStart = flat.length
+      flat += child.text
+      segments.push({
+        textStart,
+        textEnd: flat.length,
+        pos: childPos,
+        marks: child.marks
+      })
+    } else {
+      flat += INLINE_BOUNDARY
+    }
+  })
+
+  if (!flat) return
+
+  for (const hit of findTextMatches(flat, query)) {
+    const start = findSegment(segments, hit.from, false)
+    const end = findSegment(segments, hit.to, true)
+    if (!start || !end) continue
+    matches.push({
+      from: start.pos + (hit.from - start.textStart),
+      to: end.pos + (hit.to - end.textStart),
+      marks: start.marks
+    })
+  }
+}
+
+function findMatches(doc: ProseNode, query: string): InternalSearchMatch[] {
   if (!query) return []
-  const needle = query.toLowerCase()
-  const matches: SearchMatch[] = []
+  const matches: InternalSearchMatch[] = []
 
   doc.descendants((node, pos) => {
-    if (!node.isText || !node.text) return
-    const haystack = node.text.toLowerCase()
-    let at = haystack.indexOf(needle)
-    while (at !== -1) {
-      matches.push({ from: pos + at, to: pos + at + query.length })
-      at = haystack.indexOf(needle, at + needle.length)
-    }
+    if (!node.isTextblock) return true
+    findInTextblock(node, pos, query, matches)
+    return false
   })
 
   return matches
@@ -143,7 +197,8 @@ export function replaceCurrent(view: EditorView, replacement: string): SearchSna
   const match = state.matches[state.index]
   if (!match) return snapshot(state)
 
-  const tr = view.state.tr.insertText(replacement, match.from, match.to)
+  const tr = view.state.tr
+  replaceMatch(view, tr, match, replacement)
   // 替换后原地重算,下标保持不变即可指向下一处
   tr.setMeta(searchKey, { index: state.index })
   view.dispatch(tr)
@@ -160,11 +215,24 @@ export function replaceAll(view: EditorView, replacement: string): number {
   // 自后向前替换,避免前面的改动使后面的位置发生偏移
   for (let i = state.matches.length - 1; i >= 0; i--) {
     const match = state.matches[i]!
-    tr.insertText(replacement, match.from, match.to)
+    replaceMatch(view, tr, match, replacement)
   }
   tr.setMeta(searchKey, { index: 0 })
   view.dispatch(tr)
   return state.matches.length
+}
+
+function replaceMatch(
+  view: EditorView,
+  tr: EditorView['state']['tr'],
+  match: InternalSearchMatch,
+  replacement: string
+): void {
+  if (!replacement) {
+    tr.delete(match.from, match.to)
+    return
+  }
+  tr.replaceWith(match.from, match.to, view.state.schema.text(replacement, match.marks))
 }
 
 export function clearSearch(view: EditorView): void {

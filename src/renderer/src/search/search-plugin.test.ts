@@ -74,4 +74,63 @@ describe('查找替换', () => {
       expect(editor.search.setQuery('重点').total).toBe(2)
     })
   })
+
+  it('跨粗体、斜体、删除线、行内代码边界命中', async () => {
+    for (const source of ['重**点**\n', '**重**点\n', '重*点*\n', '~~重~~**点**\n', '`重`点\n']) {
+      await withCrepeEditor(source, (editor) => {
+        expect(editor.search.setQuery('重点').total).toBe(1)
+      })
+    }
+  })
+
+  it('跨 3 个及以上行内节点命中并选中完整文本', async () => {
+    await withCrepeEditor('**重**点*内*容\n', (editor) => {
+      const snap = editor.search.setQuery('重点内容')
+      expect(snap).toEqual({ total: 1, index: 1 })
+      expect(editor.getSelection().text).toBe('重点内容')
+    })
+  })
+
+  it('不跨段落、标题、列表项、表格单元格拼接命中', async () => {
+    const sources = [
+      '重\n\n点\n',
+      '# 重\n\n点\n',
+      '- 重\n- 点\n',
+      '| 重 | 点 |\n| --- | --- |\n| 重 | 点 |\n'
+    ]
+    for (const source of sources) {
+      await withCrepeEditor(source, (editor) => {
+        expect(editor.search.setQuery('重点').total).toBe(0)
+      })
+    }
+  })
+
+  it('跨样式边界仍保持大小写不敏感', async () => {
+    await withCrepeEditor('He**LL**o\n', (editor) => {
+      expect(editor.search.setQuery('hello').total).toBe(1)
+    })
+  })
+
+  it('替换当前跨样式命中时沿用起始处样式并保留周围样式', async () => {
+    await withCrepeEditor('普通 **重**点 尾\n', (editor) => {
+      editor.search.setQuery('重点')
+      expect(editor.search.replaceCurrent('关键').total).toBe(0)
+      expect(editor.getMarkdown()).toBe('普通 **关键** 尾\n')
+    })
+
+    await withCrepeEditor('**重点内容**\n', (editor) => {
+      editor.search.setQuery('重点')
+      editor.search.replaceCurrent('X')
+      expect(editor.getMarkdown()).toBe('**X内容**\n')
+    })
+  })
+
+  it('全部替换跨样式命中后无残留、无样式错乱', async () => {
+    await withCrepeEditor('**重**点 与 重*点*\n', (editor) => {
+      editor.search.setQuery('重点')
+      expect(editor.search.replaceAll('X')).toBe(2)
+      expect(editor.getMarkdown()).toBe('**X** 与 X\n')
+      expect(editor.search.setQuery('重点').total).toBe(0)
+    })
+  })
 })

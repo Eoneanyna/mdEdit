@@ -31,9 +31,12 @@ import {
   toggleFormatPainter
 } from './format-painter'
 import { attachTableContextMenu } from './table-menu'
+import { PlainTextEditor } from './plain-text-editor'
+import { extractTableBlocks, preserveOriginalTables, type TableBlock } from './table-preserve'
 
 /** 编辑器内容变化的回调 */
 export type MarkdownChangeHandler = (markdown: string) => void
+export type EditorMode = 'markdown' | 'text'
 
 /**
  * 序列化器总会在文档末尾补换行,数量与原文未必一致。
@@ -56,6 +59,11 @@ export interface EditorSearch {
 export interface EditorHandle {
   /** 取当前文档的 Markdown 源码 */
   getMarkdown: () => string
+  /** 取当前文档的纯文本内容(用于字数统计) */
+  getText: () => string
+  /** 切换 Markdown / 纯文本模式 */
+  setMode: (mode: EditorMode) => void
+  getMode: () => EditorMode
   getSelection: () => { text: string; from: number; to: number }
   revealSource: (source: AiSource) => CitationMatch
   /** 查找替换 */
@@ -88,6 +96,11 @@ export async function createEditor(
   defaultValue: string
 ): Promise<EditorHandle> {
   let painterListener: (active: boolean) => void = () => {}
+  let mode: EditorMode = 'markdown'
+  let originalTables: TableBlock[] = extractTableBlocks(defaultValue)
+  let tableCacheInput: string | null = null
+  let tableCacheOutput = ''
+  const changeHandlers: MarkdownChangeHandler[] = []
   // 编辑器内部拖动一律按「剪切」处理
   const moveDrag = createMoveDragProps()
 
@@ -148,51 +161,115 @@ export async function createEditor(
   const ctx: Ctx = crepe.editor.action((c) => c)
   const view = ctx.get(editorViewCtx)
   const detachTableMenu = attachTableContextMenu(view, () => ctx)
+  const plainEditor = new PlainTextEditor({
+    onInput: (content) => {
+      if (mode !== 'text') return
+      for (const handler of changeHandlers) handler(content)
+    }
+  })
+  root.appendChild(plainEditor.element)
+
+  crepe.on((listener) => {
+    listener.markdownUpdated((_ctx, markdown) => {
+      if (mode !== 'markdown') return
+      const content = normalizeTail(markdown)
+      for (const handler of changeHandlers) handler(content)
+    })
+  })
 
   const withView = <T,>(fn: (view: EditorView) => T): T =>
     crepe.editor.action((c) => fn(c.get(editorViewCtx)))
 
+  const getMarkdown = (): string => {
+    if (mode === 'text') return plainEditor.getContent()
+    const normalized = normalizeTail(crepe.getMarkdown())
+    if (originalTables.length === 0) return normalized
+    if (tableCacheInput === normalized) return tableCacheOutput
+    tableCacheOutput = preserveOriginalTables(originalTables, normalized)
+    tableCacheInput = normalized
+    return tableCacheOutput
+  }
+
   return {
-    getMarkdown: () => normalizeTail(crepe.getMarkdown()),
-    getSelection: () => withView(currentView => {
-      const { from, to } = currentView.state.selection
-      return { from, to, text: currentView.state.doc.textBetween(from, to, '\n') }
-    }),
-    revealSource: source => withView(currentView => revealCitation(currentView, normalizeTail(crepe.getMarkdown()), source)),
+    getMarkdown,
+    getText: () => mode === 'text'
+      ? plainEditor.getEditingText()
+      : (root.querySelector('.ProseMirror')?.textContent ?? ''),
+    setMode: (nextMode) => {
+      if (nextMode === mode) return
+      mode = nextMode
+      root.classList.toggle('is-plain-text', mode === 'text')
+      if (mode === 'text') plainEditor.syncLayout()
+    },
+    getMode: () => mode,
+    getSelection: () => mode === 'text'
+      ? plainEditor.getSelection()
+      : withView(currentView => {
+          const { from, to } = currentView.state.selection
+          return { from, to, text: currentView.state.doc.textBetween(from, to, '\n') }
+        }),
+    revealSource: source => mode === 'text'
+      ? 'missing'
+      : withView(currentView => revealCitation(currentView, getMarkdown(), source)),
 
     search: {
-      setQuery: (query) => withView((currentView) => setQuery(currentView, query)),
-      next: () => withView((currentView) => moveMatch(currentView, 1)),
-      prev: () => withView((currentView) => moveMatch(currentView, -1)),
-      replaceCurrent: (replacement) => withView((currentView) => replaceCurrent(currentView, replacement)),
-      replaceAll: (replacement) => withView((currentView) => replaceAllMatches(currentView, replacement)),
-      clear: () => withView((currentView) => clearSearch(currentView))
+      setQuery: (query) => mode === 'text'
+        ? plainEditor.search.setQuery(query)
+        : withView((currentView) => setQuery(currentView, query)),
+      next: () => mode === 'text'
+        ? plainEditor.search.next()
+        : withView((currentView) => moveMatch(currentView, 1)),
+      prev: () => mode === 'text'
+        ? plainEditor.search.prev()
+        : withView((currentView) => moveMatch(currentView, -1)),
+      replaceCurrent: (replacement) => mode === 'text'
+        ? plainEditor.search.replaceCurrent(replacement)
+        : withView((currentView) => replaceCurrent(currentView, replacement)),
+      replaceAll: (replacement) => mode === 'text'
+        ? plainEditor.search.replaceAll(replacement)
+        : withView((currentView) => replaceAllMatches(currentView, replacement)),
+      clear: () => mode === 'text'
+        ? plainEditor.search.clear()
+        : withView((currentView) => clearSearch(currentView))
     },
 
     setMarkdown: (markdown) => {
+      if (mode === 'text') {
+        plainEditor.setContent(markdown)
+        return
+      }
+      originalTables = extractTableBlocks(markdown)
+      tableCacheInput = null
       crepe.editor.action(replaceAll(markdown))
     },
 
     onChange: (handler) => {
-      crepe.on((listener) => {
-        listener.markdownUpdated((_ctx, markdown) => handler(markdown))
-      })
+      changeHandlers.push(handler)
     },
 
     focus: () => {
-      root.querySelector<HTMLElement>('.ProseMirror')?.focus()
+      if (mode === 'text') plainEditor.focus()
+      else root.querySelector<HTMLElement>('.ProseMirror')?.focus()
     },
 
-    getCursor: () => withView(currentView => currentView.state.selection.head),
+    getCursor: () => mode === 'text'
+      ? plainEditor.getCursor()
+      : withView(currentView => currentView.state.selection.head),
 
-    setCursor: (pos) => withView(currentView => {
-      const max = currentView.state.doc.content.size
-      const safe = Math.max(0, Math.min(pos, max))
-      const selection = TextSelection.near(currentView.state.doc.resolve(safe))
-      currentView.dispatch(
-        currentView.state.tr.setSelection(selection).setMeta(PROGRAMMATIC_SELECTION, true)
-      )
-    }),
+    setCursor: (pos) => {
+      if (mode === 'text') {
+        plainEditor.setCursor(pos)
+        return
+      }
+      withView(currentView => {
+        const max = currentView.state.doc.content.size
+        const safe = Math.max(0, Math.min(pos, max))
+        const selection = TextSelection.near(currentView.state.doc.resolve(safe))
+        currentView.dispatch(
+          currentView.state.tr.setSelection(selection).setMeta(PROGRAMMATIC_SELECTION, true)
+        )
+      })
+    },
 
     onFormatPainterChange: (handler) => {
       painterListener = handler
@@ -200,6 +277,7 @@ export async function createEditor(
 
     destroy: async () => {
       detachTableMenu()
+      plainEditor.destroy()
       await crepe.destroy()
     }
   }

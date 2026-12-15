@@ -15,6 +15,16 @@ class FakeEditor implements EditorHandle {
   getMarkdown(): string {
     return this.content
   }
+  getText(): string {
+    return this.content
+  }
+  #mode: 'markdown' | 'text' = 'markdown'
+  setMode(mode: 'markdown' | 'text'): void {
+    this.#mode = mode
+  }
+  getMode(): 'markdown' | 'text' {
+    return this.#mode
+  }
   getSelection() { return { text: '', from: 0, to: 0 } }
   revealSource() { return 'missing' as const }
 
@@ -54,6 +64,13 @@ const openDoc = (content: string): OpenedDocument => ({
   name: '笔记.md',
   content,
   kind: 'markdown'
+})
+
+const openTxt = (content: string): OpenedDocument => ({
+  path: '/tmp/demo/笔记.txt',
+  name: '笔记.txt',
+  content,
+  kind: 'text'
 })
 
 describe('DocumentState', () => {
@@ -170,5 +187,52 @@ describe('DocumentState', () => {
     const doc = new DocumentState(new FakeEditor())
     doc.renamed('/tmp/x.md', 'x.md')
     expect(doc.path).toBeNull()
+  })
+
+  it('打开 .txt 进入纯文本模式,未编辑时保存内容与磁盘原文一致', () => {
+    const editor = new FakeEditor('旧')
+    const doc = new DocumentState(editor)
+    const raw = '# 标题\n* 列表\n**粗体**\n'
+
+    doc.open(openTxt(raw))
+
+    expect(doc.kind).toBe('text')
+    expect(editor.getMode()).toBe('text')
+    expect(doc.dirty).toBe(false)
+    expect(doc.contentForSave()).toBe(raw)
+  })
+
+  it('纯文本编辑后 contentForSave 只返回编辑后的内容', () => {
+    const editor = new FakeEditor('旧')
+    const doc = new DocumentState(editor)
+    doc.open(openTxt('原文\n'))
+
+    editor.setMarkdown('原文 改动\n')
+
+    expect(doc.dirty).toBe(true)
+    expect(doc.contentForSave()).toBe('原文 改动\n')
+  })
+
+  it('markSaved 到 .txt 切换为纯文本模式;renamed 到 .md 切回 Markdown', () => {
+    const editor = new FakeEditor('旧')
+    const doc = new DocumentState(editor)
+    doc.open(openDoc('正文\n'))
+
+    doc.markSaved('/tmp/demo/正文.txt', '正文.txt', '正文\n', 'text')
+    expect(doc.kind).toBe('text')
+    expect(editor.getMode()).toBe('text')
+
+    doc.renamed('/tmp/demo/正文.md', '正文.md')
+    expect(doc.kind).toBe('markdown')
+    expect(editor.getMode()).toBe('markdown')
+  })
+
+  it('新建 .txt 文档默认纯文本模式', () => {
+    const editor = new FakeEditor()
+    const doc = new DocumentState(editor)
+    doc.reset('', 'text')
+    expect(doc.name).toBe('未命名.txt')
+    expect(doc.kind).toBe('text')
+    expect(editor.getMode()).toBe('text')
   })
 })

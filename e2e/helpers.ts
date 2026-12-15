@@ -22,14 +22,18 @@ export interface PageHooks {
   __editor: {
     getMarkdown(): string
     setMarkdown(markdown: string): void
+    getMode(): 'markdown' | 'text'
   }
-  __doc: { name: string; path: string | null; dirty: boolean }
-  __tree: { setRoot(dirPath: string): Promise<void> }
-  __search: { open(): void; close(): void }
+  __doc: { name: string; path: string | null; dirty: boolean; kind: 'markdown' | 'text' }
+  __search: {
+    open(): void
+    close(): void
+  }
   __actions: {
     openPath(filePath: string): Promise<void>
     save(forceDialog?: boolean): Promise<boolean>
     setTab(tab: 'files' | 'outline'): void
+    checkForUpdates(): void
   }
 }
 

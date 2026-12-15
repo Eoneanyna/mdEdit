@@ -9,6 +9,8 @@ import { registerWorkspaceIpc } from './workspace'
 import { takePendingFile } from '../pending-file'
 import * as store from '../store'
 import { registerAiIpc } from './ai'
+import { checkForUpdates } from '../update-checker'
+import pkg from '../../../package.json'
 
 const APP_NAME = 'mdEdit'
 
@@ -29,6 +31,10 @@ function registerWindowIpc(): void {
   ipcMain.handle('file:recent', () => store.getRecentFiles())
 
   ipcMain.handle('app:get-autosave', () => store.getAutoSave())
+
+  ipcMain.handle('app:get-version', () => pkg.version)
+
+  ipcMain.handle('update:check', () => checkForUpdates())
 
   ipcMain.handle('app:take-pending-file', () => takePendingFile())
 

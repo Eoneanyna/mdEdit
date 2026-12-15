@@ -12,6 +12,8 @@ export interface OutlineOptions {
   getMarkdown: () => string
   /** 应用重排后的源码;由外层交给编辑器,以触发保存与脏标记 */
   applyMarkdown: (markdown: string) => void
+  /** 纯文本模式不解析 Markdown 标题 */
+  isPlainText?: () => boolean
   notify?: (message: string) => void
 }
 
@@ -64,6 +66,18 @@ export class Outline {
 
   /** 重新扫描标题并渲染 */
   refresh(): void {
+    if (this.options.isPlainText?.()) {
+      this.container.innerHTML = ''
+      this.#items = []
+      this.#sections = []
+      this.#activeRow = null
+      const empty = document.createElement('div')
+      empty.className = 'outline__empty'
+      empty.textContent = '纯文本模式没有 Markdown 标题'
+      this.container.appendChild(empty)
+      return
+    }
+
     const headings = this.scroller.querySelectorAll<HTMLElement>(
       '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6'
     )

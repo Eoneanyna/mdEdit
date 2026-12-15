@@ -17,6 +17,7 @@ import {
   type Platform,
   type RendererApi,
   type Result,
+  type UpdateCheckResult,
   TEST_HOOKS_FLAG
 } from '@shared/ipc'
 
@@ -153,7 +154,11 @@ const api: RendererApi = {
   undoAiPreferences: (): Promise<AiProfile> => ipcRenderer.invoke('ai:preferences-undo'),
   getWorkspacePath: (): Promise<string | null> => ipcRenderer.invoke('workspace:get-last'),
   openLocalFile: (filePath: string, source?: AiSource): Promise<Result<null>> => ipcRenderer.invoke('ai:open-local', filePath, source),
-  openExternal: (url: string): Promise<Result<null>> => ipcRenderer.invoke('external:open-url', url)
+  openExternal: (url: string): Promise<Result<null>> => ipcRenderer.invoke('external:open-url', url),
+
+  checkUpdate: (): Promise<Result<UpdateCheckResult>> => ipcRenderer.invoke('update:check'),
+
+  getAppVersion: (): Promise<string> => ipcRenderer.invoke('app:get-version')
 }
 
 contextBridge.exposeInMainWorld('api', api)

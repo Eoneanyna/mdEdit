@@ -4,6 +4,7 @@
   type FileKind,
   KIND_LABEL,
   KIND_SHORT,
+  kindOf,
   type MenuChannel,
   type ReadingProgress
 } from '@shared/ipc'
@@ -15,10 +16,11 @@ import { Outline } from './outline/outline'
 import { createSearchBar } from './search/search-bar'
 import { showOpenWithMenu } from './sidebar/open-with'
 import { FileTree } from './sidebar/tree'
-import { DocumentState } from './state/document'
+import { DocumentState, type EditableKind } from './state/document'
 import { countText } from './state/word-count'
 import { DIVIDER, type PopupItem, showPopup } from './ui/popup'
 import { showPrompt } from './ui/prompt'
+import { showUpdateDialog } from './ui/update-dialog'
 import { baseName, dirName, isPathInside } from './utils/path'
 import { createAiPanel } from './ai/ai-panel'
 import { documentHash } from './editor/citation'
@@ -53,6 +55,7 @@ root.innerHTML = `
       <main class="editor-pane" id="editor-host"></main>
       <footer class="status">
         <span id="status-path">未命名</span>
+        <span class="status__mode" id="status-mode" hidden>纯文本</span>
         <span id="status-count">—</span>
         <span class="status__hint" id="status-hint"></span>
       </footer>
@@ -80,6 +83,7 @@ async function bootstrap(): Promise<void> {
   const hintEl = el('#status-hint')
   const countEl = el('#status-count')
   const pathEl = el('#status-path')
+  const modeEl = el('#status-mode')
   const workspaceEl = el('#workspace-name')
 
   let hintTimer: number | undefined
@@ -102,6 +106,7 @@ async function bootstrap(): Promise<void> {
       scheduleOutlineRefresh()
       scheduleAutoSave()
     },
+    isPlainText: () => doc.kind === 'text',
     notify
   })
   const outlineDocEl = el('#outline-doc')
@@ -143,6 +148,9 @@ async function bootstrap(): Promise<void> {
   doc.subscribe((snapshot) => {
     window.api.setDocumentState(snapshot.name, snapshot.dirty)
     pathEl.textContent = `${snapshot.dirty ? '● ' : ''}${snapshot.path ?? snapshot.name}`
+    const plainText = doc.kind === 'text'
+    modeEl.hidden = !plainText
+    modeEl.textContent = plainText ? '纯文本' : ''
     outlineDocEl.textContent = snapshot.name
     outlineDocEl.title = snapshot.path ?? snapshot.name
     tree.setActive(snapshot.path)
@@ -150,8 +158,7 @@ async function bootstrap(): Promise<void> {
 
   // 统计渲染后的正文而非 Markdown 源码,否则 ** 、# 等标记会被计入
   const renderCount = (): void => {
-    const text = editorPane.querySelector('.ProseMirror')?.textContent ?? ''
-    const stats = countText(text)
+    const stats = countText(editor.getText())
     countEl.textContent = `${stats.words} 字`
     countEl.title = [
       `字数 ${stats.words}`,
@@ -234,6 +241,7 @@ async function bootstrap(): Promise<void> {
     }
     doc.open(result.value)
     renderCount()
+    scheduleOutlineRefresh()
     // 换文件即换监听目标
     window.api.watchFile(result.value.path)
     editor.focus()
@@ -410,7 +418,7 @@ async function bootstrap(): Promise<void> {
 
   /** 返回是否真的写入成功,关窗拦截依赖这个结果决定要不要继续关闭 */
   async function save(forceDialog = false): Promise<boolean> {
-    const content = editor.getMarkdown()
+    const content = doc.contentForSave()
     let target = forceDialog ? null : doc.path
     if (!target) {
       target = await window.api.chooseSavePath(doc.name)
@@ -421,10 +429,16 @@ async function bootstrap(): Promise<void> {
       notify(`保存失败:${result.error}`)
       return false
     }
-    doc.markSaved(target, baseName(target), content)
+    const targetKind = editableKindOf(target)
+    const modeChanged = targetKind !== doc.kind
+    doc.markSaved(target, baseName(target), content, targetKind)
+    if (modeChanged) {
+      renderCount()
+      scheduleOutlineRefresh()
+    }
     // 另存为会改变路径,监听目标随之切换
     window.api.watchFile(target)
-    notify(`已保存 ${baseName(target)}`)
+    notify(`已保存 ${baseName(target)}${targetKind === 'text' ? '（纯文本）' : ''}`)
     // 新文件可能刚落到工作区里,刷新让它出现在树上
     if (tree.rootPath && target.startsWith(tree.rootPath)) await tree.refresh()
     return true
@@ -458,6 +472,10 @@ async function bootstrap(): Promise<void> {
   }
 
   // ---- 自动保存 ----
+  function editableKindOf(filePath: string): EditableKind {
+    return kindOf(baseName(filePath)) === 'text' ? 'text' : 'markdown'
+  }
+
   let autoSaveEnabled = await window.api.getAutoSave()
   let autoSaveTimer: number | undefined
 
@@ -501,11 +519,23 @@ async function bootstrap(): Promise<void> {
       rememberProgress()
       doc.reset()
       renderCount()
+      scheduleOutlineRefresh()
       // 新文档尚无对应文件,停止监听
       window.api.watchFile(null)
       editor.focus()
       notify('已新建文档')
     },
+    'menu:file-new-text': () => {
+      if (!confirmDiscard()) return
+      rememberProgress()
+      doc.reset('', 'text')
+      renderCount()
+      scheduleOutlineRefresh()
+      window.api.watchFile(null)
+      editor.focus()
+      notify('已新建纯文本文档')
+    },
+    'menu:check-update': () => checkForUpdates(),
     'menu:file-open': () => {
       void (async () => {
         if (!confirmDiscard()) return
@@ -528,6 +558,16 @@ async function bootstrap(): Promise<void> {
   }
 
   el('#btn-open-folder').addEventListener('click', () => void openFolder())
+
+  /** 检查更新:只查询 GitHub Releases 公开接口;失败在对话框内提示并可重试,不影响编辑 */
+  let closeUpdateDialog: (() => void) | null = null
+  function checkForUpdates(): void {
+    closeUpdateDialog?.()
+    closeUpdateDialog = showUpdateDialog({
+      run: () => window.api.checkUpdate(),
+      openRelease: (url) => window.api.openExternal(url)
+    })
+  }
 
   // ---- 文件类型筛选 ----
   const filterButton = el('#btn-filter')
@@ -655,6 +695,7 @@ async function bootstrap(): Promise<void> {
         openFolder,
         setWorkspace,
         setTab,
+        checkForUpdates,
         applyFilter,
         setAutoSave: (on: boolean) => {
           autoSaveEnabled = on

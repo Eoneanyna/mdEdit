@@ -1,0 +1,228 @@
+import type { EditorSearch } from './editor'
+import { findTextMatches, type TextMatch } from '../search/text-match'
+import type { SearchSnapshot } from '../search/search-plugin'
+
+type Eol = '\n' | '\r\n' | '\r'
+
+function detectEol(content: string): Eol {
+  if (content.includes('\r\n')) return '\r\n'
+  if (content.includes('\r')) return '\r'
+  return '\n'
+}
+
+function toEditingText(content: string): string {
+  return content.replace(/\r\n?/g, '\n')
+}
+
+function fromEditingText(content: string, eol: Eol): string {
+  return eol === '\n' ? content : content.replace(/\n/g, eol)
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+export interface PlainTextEditorOptions {
+  onInput: (content: string) => void
+}
+
+export class PlainTextEditor {
+  readonly element: HTMLDivElement
+  readonly search: EditorSearch
+  #textarea: HTMLTextAreaElement
+  #backdrop: HTMLDivElement
+  #eol: Eol = '\n'
+  #query = ''
+  #matches: TextMatch[] = []
+  #index = 0
+  #onInput: PlainTextEditorOptions['onInput']
+  #resizeObserver: ResizeObserver | undefined
+
+  constructor(options: PlainTextEditorOptions) {
+    this.#onInput = options.onInput
+
+    this.element = document.createElement('div')
+    this.element.className = 'plain-text-editor'
+
+    this.#backdrop = document.createElement('div')
+    this.#backdrop.className = 'plain-text-editor__backdrop'
+    this.#backdrop.setAttribute('aria-hidden', 'true')
+
+    this.#textarea = document.createElement('textarea')
+    this.#textarea.className = 'plain-text-editor__input'
+    this.#textarea.setAttribute('aria-label', '纯文本编辑区')
+    this.#textarea.spellcheck = false
+
+    this.element.append(this.#backdrop, this.#textarea)
+    this.#textarea.addEventListener('input', () => {
+      if (this.#query) this.#rebuild(this.#index)
+      else this.#renderHighlights()
+      this.#onInput(this.getContent())
+    })
+    this.#textarea.addEventListener('scroll', () => this.#syncScroll())
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.#resizeObserver = new ResizeObserver(() => this.#syncWidth())
+      this.#resizeObserver.observe(this.element)
+    }
+
+    this.search = {
+      setQuery: (query) => {
+        this.#query = query
+        this.#rebuild(0)
+        this.#reveal()
+        return this.#snapshot()
+      },
+      next: () => this.#move(1),
+      prev: () => this.#move(-1),
+      replaceCurrent: (replacement) => this.#replaceCurrent(replacement),
+      replaceAll: (replacement) => this.#replaceAll(replacement),
+      clear: () => {
+        this.#query = ''
+        this.#matches = []
+        this.#index = 0
+        this.#renderHighlights()
+      }
+    }
+  }
+
+  setContent(content: string): void {
+    this.#eol = detectEol(content)
+    this.#textarea.value = toEditingText(content)
+    if (this.#query) this.#rebuild(0)
+    else this.#renderHighlights()
+    this.#syncScroll()
+  }
+
+  getContent(): string {
+    return fromEditingText(this.#textarea.value, this.#eol)
+  }
+
+  getEditingText(): string {
+    return this.#textarea.value
+  }
+
+  focus(): void {
+    this.#textarea.focus()
+  }
+
+  getSelection(): { text: string; from: number; to: number } {
+    const from = this.#textarea.selectionStart
+    const to = this.#textarea.selectionEnd
+    return { from, to, text: this.#textarea.value.slice(from, to) }
+  }
+
+  getCursor(): number {
+    return this.#textarea.selectionStart
+  }
+
+  setCursor(pos: number): void {
+    const safe = Math.max(0, Math.min(pos, this.#textarea.value.length))
+    this.#textarea.setSelectionRange(safe, safe)
+  }
+
+  syncLayout(): void {
+    this.#syncWidth()
+    this.#syncScroll()
+  }
+
+  destroy(): void {
+    this.#resizeObserver?.disconnect()
+    this.element.remove()
+  }
+
+  #editingText(): string {
+    return this.#textarea.value
+  }
+
+  #rebuild(rawIndex: number): void {
+    this.#matches = findTextMatches(this.#editingText(), this.#query)
+    this.#index =
+      this.#matches.length === 0
+        ? 0
+        : ((rawIndex % this.#matches.length) + this.#matches.length) % this.#matches.length
+    this.#renderHighlights()
+  }
+
+  #snapshot(): SearchSnapshot {
+    return {
+      total: this.#matches.length,
+      index: this.#matches.length === 0 ? 0 : this.#index + 1
+    }
+  }
+
+  #move(delta: number): SearchSnapshot {
+    if (this.#matches.length === 0) return this.#snapshot()
+    this.#index = ((this.#index + delta) % this.#matches.length + this.#matches.length) % this.#matches.length
+    this.#renderHighlights()
+    this.#reveal()
+    return this.#snapshot()
+  }
+
+  #replaceCurrent(replacement: string): SearchSnapshot {
+    const match = this.#matches[this.#index]
+    if (!match) return this.#snapshot()
+    const index = this.#index
+    this.#textarea.setRangeText(replacement, match.from, match.to, 'end')
+    this.#rebuild(index)
+    this.#reveal()
+    this.#onInput(this.getContent())
+    return this.#snapshot()
+  }
+
+  #replaceAll(replacement: string): number {
+    if (this.#matches.length === 0) return 0
+    const count = this.#matches.length
+    let next = this.#editingText()
+    for (let i = this.#matches.length - 1; i >= 0; i--) {
+      const match = this.#matches[i]!
+      next = next.slice(0, match.from) + replacement + next.slice(match.to)
+    }
+    this.#textarea.value = next
+    this.#rebuild(0)
+    this.#onInput(this.getContent())
+    return count
+  }
+
+  #renderHighlights(): void {
+    const text = this.#editingText()
+    if (!this.#query || this.#matches.length === 0) {
+      this.#backdrop.textContent = text
+      if (text.endsWith('\n')) this.#backdrop.textContent += ' '
+      return
+    }
+
+    let html = ''
+    let cursor = 0
+    for (let i = 0; i < this.#matches.length; i++) {
+      const match = this.#matches[i]!
+      html += escapeHtml(text.slice(cursor, match.from))
+      const className = i === this.#index ? 'search-hit search-hit--current' : 'search-hit'
+      html += `<mark class="${className}">${escapeHtml(text.slice(match.from, match.to))}</mark>`
+      cursor = match.to
+    }
+    html += escapeHtml(text.slice(cursor))
+    if (text.endsWith('\n')) html += ' '
+    this.#backdrop.innerHTML = html
+  }
+
+  #reveal(): void {
+    const match = this.#matches[this.#index]
+    if (!match) return
+    this.#textarea.setSelectionRange(match.from, match.to)
+    const line = this.#editingText().slice(0, match.from).split('\n').length - 1
+    const lineHeight = Number.parseFloat(getComputedStyle(this.#textarea).lineHeight) || 24
+    const target = line * lineHeight - this.#textarea.clientHeight / 3
+    if (Number.isFinite(target)) {
+      this.#textarea.scrollTop = Math.max(0, target)
+    }
+  }
+
+  #syncWidth(): void {
+    this.#backdrop.style.width = `${this.#textarea.clientWidth}px`
+  }
+
+  #syncScroll(): void {
+    this.#backdrop.style.transform = `translate(${-this.#textarea.scrollLeft}px, ${-this.#textarea.scrollTop}px)`
+  }
+}

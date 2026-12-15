@@ -1,3 +1,7 @@
+import type { UpdateCheckResult } from './update'
+
+export type { UpdateCheckResult }
+
 /**
  * 主进程与渲染进程共享的 IPC 契约。
  * 两端都从这里取类型,避免通道名各写一份导致漂移。
@@ -13,9 +17,11 @@ export type MenuChannel =
   | 'menu:file-save-as'
   | 'menu:export-text'
   | 'menu:export-markdown'
+  | 'menu:file-new-text'
   | 'menu:find'
   | 'menu:toggle-outline'
   | 'menu:ai-toggle'
+  | 'menu:check-update'
 
 /** 目标平台,仅覆盖本项目支持的三个系统 */
 export type Platform = 'win32' | 'darwin' | 'linux'
@@ -240,6 +246,11 @@ export interface RendererApi {
   openLocalFile: (filePath: string, source?: AiSource) => Promise<Result<null>>
   /** 点击来源时在浏览器打开网页 */
   openExternal: (url: string) => Promise<Result<null>>
+
+  /** 检查更新:查询 GitHub Releases 最新正式版本 */
+  checkUpdate: () => Promise<Result<UpdateCheckResult>>
+  /** 应用版本号,由主进程 app.getVersion() 提供 */
+  getAppVersion: () => Promise<string>
 }
 
 /** AI 助手:一条检索到的资料 */

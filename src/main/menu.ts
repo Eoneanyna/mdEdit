@@ -40,6 +40,7 @@ export function buildAppMenu(): void {
       label: '文件',
       submenu: [
         { label: '新建', accelerator: 'CmdOrCtrl+N', click: () => emit('menu:file-new') },
+        { label: '新建纯文本文件', click: () => emit('menu:file-new-text') },
         { label: '打开文件…', accelerator: 'CmdOrCtrl+O', click: () => emit('menu:file-open') },
         {
           label: '打开文件夹…',
@@ -118,6 +119,11 @@ export function buildAppMenu(): void {
     {
       label: '帮助',
       submenu: [
+        {
+          label: '检查更新…',
+          click: () => emit('menu:check-update')
+        },
+        { type: 'separator' },
         {
           label: `关于 ${APP_NAME}`,
           // 纯展示信息,主进程直接弹框即可,无需绕到渲染层
