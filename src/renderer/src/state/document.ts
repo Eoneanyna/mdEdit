@@ -7,6 +7,15 @@ export interface DocumentSnapshot {
   dirty: boolean
 }
 
+/** 标签切换时需要保存/恢复的文档内部状态 */
+export interface DocumentInternalState {
+  path: string | null
+  name: string
+  kind: EditableKind
+  rawContent: string
+  baseline: string
+}
+
 export type DocumentListener = (snapshot: DocumentSnapshot) => void
 
 const UNTITLED = '未命名.md'
@@ -55,6 +64,14 @@ export class DocumentState {
     return this.#kind
   }
 
+  get baseline(): string {
+    return this.#baseline
+  }
+
+  get rawContent(): string {
+    return this.#rawContent
+  }
+
   get dirty(): boolean {
     // 编辑器变更通知可能延迟；发送上下文、切换文件等操作必须读取即时状态。
     return this.editor.getMarkdown() !== this.#baseline
@@ -69,6 +86,30 @@ export class DocumentState {
   subscribe(listener: DocumentListener): void {
     this.#listeners.push(listener)
     listener(this.#snapshot())
+  }
+
+  exportState(): DocumentInternalState {
+    return {
+      path: this.#path,
+      name: this.#name,
+      kind: this.#kind,
+      rawContent: this.#rawContent,
+      baseline: this.#baseline
+    }
+  }
+
+  /**
+   * 切回某个标签时恢复路径、模式与磁盘基线。
+   * 编辑器内容由调用方先 setMarkdown,这里只恢复「脏标记怎么算」的依据。
+   */
+  restoreState(state: DocumentInternalState): void {
+    this.#path = state.path
+    this.#name = state.name
+    this.#kind = state.kind
+    this.#rawContent = state.rawContent
+    this.#baseline = state.baseline
+    this.#dirty = this.editor.getMarkdown() !== this.#baseline
+    this.#emit()
   }
 
   /** 载入一个已读取的文件 */

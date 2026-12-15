@@ -34,6 +34,13 @@ export interface PageHooks {
     save(forceDialog?: boolean): Promise<boolean>
     setTab(tab: 'files' | 'outline'): void
     checkForUpdates(): void
+    tabs: {
+      list(): Array<{ id: string; name: string; path: string | null; dirty: boolean }>
+      active(): string | null
+      activate(id: string): Promise<void>
+      close(id: string): Promise<boolean>
+      next(): Promise<void>
+    }
   }
 }
 

@@ -154,6 +154,13 @@ export interface RendererApi {
   chooseSavePath: (defaultName: string) => Promise<string | null>
   /** 读取可编辑文件的文本内容 */
   readFile: (filePath: string) => Promise<Result<OpenedDocument>>
+  /**
+   * 把剪贴板或拖入的图片写入文档同目录的 assets/。
+   * documentPath 必须是已保存的文档路径,返回可直接写进 Markdown 的相对路径。
+   */
+  saveImage: (documentPath: string, data: Uint8Array, mime: string, stamp?: number) => Promise<Result<SavedImage>>
+  /** 解析文档内相对图片路径,返回本地可加载的地址 */
+  resolveImageUrl: (documentPath: string, relativePath: string) => Promise<Result<string>>
   /** 写入文本内容 */
   writeFile: (filePath: string, content: string) => Promise<Result<null>>
 
@@ -220,7 +227,7 @@ export interface RendererApi {
   replySaveResult: (saved: boolean) => void
 
   /** 监听指定文件的外部改动;传 null 停止监听 */
-  watchFile: (filePath: string | null) => void
+  watchFiles: (filePaths: string[]) => void
   /** 当前文件被其他程序改动 */
   onExternalChange: (handler: (filePath: string) => void) => () => void
 
@@ -271,6 +278,16 @@ export interface AiSource {
   selectionTo?: number
   webKind?: 'page' | 'search-summary'
   retrievedAt?: string
+}
+
+/** 粘贴或拖入图片后的落盘结果 */
+export interface SavedImage {
+  /** 相对文档所在目录的 POSIX 路径,空格与中文等已做 URL 编码 */
+  relativePath: string
+  /** 绝对路径,供打开原图或排查问题 */
+  absolutePath: string
+  /** 写入字节数 */
+  size: number
 }
 
 export interface AiDocumentContext {

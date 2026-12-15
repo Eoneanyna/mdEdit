@@ -11,6 +11,7 @@ import type { DocumentState } from '../state/document'
 import type { AutoSave } from './auto-save'
 import type { FileActions } from './file-actions'
 import type { FileTreeActions } from './file-tree-actions'
+import type { TabManager } from './tab-manager'
 
 export interface TestHookOptions {
   editor: EditorHandle
@@ -23,6 +24,7 @@ export interface TestHookOptions {
   treeActions: FileTreeActions
   setTab: (tab: 'files' | 'outline') => void
   checkForUpdates: () => void
+  tabs: TabManager
 }
 
 export function mountTestHooks(options: TestHookOptions): void {
@@ -40,7 +42,14 @@ export function mountTestHooks(options: TestHookOptions): void {
       setWorkspace: options.treeActions.setWorkspace,
       setTab: options.setTab,
       checkForUpdates: options.checkForUpdates,
-      setAutoSave: (on: boolean) => options.autoSave.setEnabled(on)
+      setAutoSave: (on: boolean) => options.autoSave.setEnabled(on),
+      tabs: {
+        list: () => options.tabs.tabs().map(tab => ({ id: tab.id, name: tab.name, path: tab.path, dirty: tab.dirty })),
+        active: () => options.tabs.activeId(),
+        activate: (id: string) => options.tabs.activate(id),
+        close: (id: string) => options.tabs.close(id),
+        next: () => options.tabs.next()
+      }
     }
   })
 }

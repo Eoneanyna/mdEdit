@@ -15,9 +15,11 @@ import { createAutoSave } from './app/auto-save'
 import { APP_SHELL_HTML, el, requireRoot } from './app/dom'
 import { createFileActions } from './app/file-actions'
 import { createFileTreeActions } from './app/file-tree-actions'
+import { bindImagePaste } from './app/image-drop'
 import { wireMenu } from './app/menu-wiring'
 import { createReadingProgress } from './app/reading-progress'
 import { createStatusBar } from './app/status-bar'
+import { createTabManager } from './app/tab-manager'
 import { restoreStartup, wireAppEvents } from './app/app-events'
 import { mountTestHooks } from './app/test-hooks'
 import { baseName } from './utils/path'
@@ -29,8 +31,17 @@ const AUTO_SAVE_DELAY = 2000
 requireRoot().innerHTML = APP_SHELL_HTML
 
 async function bootstrap(): Promise<void> {
-  const editor = await createEditor(el('#editor-host'), SAMPLE_DOC)
+  let activeDocument: DocumentState | null = null
+  const editor = await createEditor(el('#editor-host'), SAMPLE_DOC, {
+    resolveImageUrl: async (src) => {
+      const documentPath = activeDocument?.path
+      if (!documentPath) return src
+      const result = await window.api.resolveImageUrl(documentPath, src)
+      return result.ok ? result.value : src
+    }
+  })
   const doc = new DocumentState(editor, SAMPLE_DOC_NAME)
+  activeDocument = doc
   const status = createStatusBar(editor)
   const { notify, renderCount } = status
   const editorPane = el('.editor-pane')
@@ -91,6 +102,21 @@ async function bootstrap(): Promise<void> {
     onError: notify
   })
 
+  /** 多标签先于文件动作创建,打开路径时由它接管 */
+  const tabs = createTabManager({
+    editor,
+    doc,
+    editorPane,
+    bar: el('#tab-bar'),
+    progress,
+    notify,
+    save: () => bind.files.save(false),
+    afterActivate: () => {
+      renderCount()
+      scheduleOutlineRefresh()
+    }
+  })
+
   const files = createFileActions({
     editor,
     doc,
@@ -101,7 +127,10 @@ async function bootstrap(): Promise<void> {
     renderCount,
     scheduleOutlineRefresh,
     scheduleAutoSave: () => bind.autoSave.schedule(),
-    setWorkspace: (dir) => bind.treeActions.setWorkspace(dir)
+    setWorkspace: (dir) => bind.treeActions.setWorkspace(dir),
+    openInTab: (filePath, restoreReading) => tabs.open(filePath, restoreReading),
+    afterSave: () => tabs.syncCurrent(),
+    afterOpen: () => window.api.watchFiles(tabs.tabs().map(tab => tab.path).filter((path): path is string => path !== null))
   })
 
   const treeActions = createFileTreeActions({
@@ -113,12 +142,13 @@ async function bootstrap(): Promise<void> {
       progress.remember()
       doc.reset()
       renderCount()
-      window.api.watchFile(null)
+      window.api.watchFiles(tabs.tabs().map(tab => tab.path).filter((path): path is string => path !== null))
     },
     onDocumentRenamed: (newPath) => {
       if (!doc.path) return
       doc.renamed(newPath, baseName(newPath))
-      window.api.watchFile(newPath)
+      tabs.syncCurrent()
+      window.api.watchFiles(tabs.tabs().map(tab => tab.path).filter((path): path is string => path !== null))
     },
     onWorkspaceChanged: (dir) => bind.ai.panel.workspaceChanged(dir)
   })
@@ -137,12 +167,25 @@ async function bootstrap(): Promise<void> {
     outlineDocEl.textContent = snapshot.name
     outlineDocEl.title = snapshot.path ?? snapshot.name
     tree.setActive(snapshot.path)
+    tabs.syncCurrent()
   })
 
   renderCount()
   editor.onChange(renderCount)
   editor.onChange(scheduleOutlineRefresh)
   editor.onChange(bind.autoSave.schedule)
+  bindImagePaste({
+    editor,
+    host: editorPane,
+    notify,
+    documentPath: () => doc.path,
+    ensureSaved: () => files.save(false),
+    afterInsert: () => {
+      renderCount()
+      scheduleOutlineRefresh()
+      bind.autoSave.schedule()
+    }
+  })
   outline.refresh()
 
   // 格式刷激活时给一句提示,退出时保持安静
@@ -178,13 +221,10 @@ async function bootstrap(): Promise<void> {
   }
 
   const newDocument = (kind: 'markdown' | 'text'): void => {
-    if (!files.confirmDiscard()) return
-    progress.remember()
-    doc.reset('', kind)
+    // 新建总是追加空白标签,不覆盖任何已打开文档
+    tabs.addBlank(kind)
     renderCount()
     scheduleOutlineRefresh()
-    // 新文档尚无对应文件,停止监听
-    window.api.watchFile(null)
     editor.focus()
     notify(kind === 'text' ? '已新建纯文本文档' : '已新建文档')
   }
@@ -206,9 +246,16 @@ async function bootstrap(): Promise<void> {
     checkUpdates: () => checkForUpdates()
   })
 
+  // 标签快捷键:Ctrl+Tab 下一个,Ctrl+Shift+Tab 上一个
+  window.addEventListener('keydown', (event) => {
+    if (!event.ctrlKey || event.key !== 'Tab') return
+    event.preventDefault()
+    void (event.shiftKey ? tabs.previous() : tabs.next())
+  })
+
   el('#btn-open-folder').addEventListener('click', () => void treeActions.openFolder())
   await treeActions.mountFilter()
-  wireAppEvents({ editor, doc, files, treeActions, progress, notify })
+  wireAppEvents({ editor, doc, files, treeActions, progress, notify, tabs })
   await restoreStartup(files, treeActions)
 
   mountTestHooks({
@@ -221,7 +268,8 @@ async function bootstrap(): Promise<void> {
     files,
     treeActions,
     setTab,
-    checkForUpdates
+    checkForUpdates,
+    tabs
   })
 }
 

@@ -13,3 +13,67 @@
   /* 查找栏以绝对定位浮在编辑区之上,不挤占正文宽度 */
   position: relative;
 }
+
+/* 多标签栏:固定在编辑区上方,标签过多时横向滚动 */
+.tab-bar {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 1px;
+  padding: 4px 6px 0;
+  min-height: 34px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  scrollbar-width: thin;
+}
+
+.tab-bar:empty {
+  display: none;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 220px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tab:hover {
+  background: var(--bg-hover);
+}
+
+.tab.is-active {
+  border-color: var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.tab__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab__close {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  line-height: 15px;
+  border-radius: 3px;
+  text-align: center;
+  opacity: 0.6;
+}
+
+.tab__close:hover {
+  background: var(--bg-hover);
+  opacity: 1;
+}

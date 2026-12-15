@@ -1,0 +1,76 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it } from 'vitest'
+import { MAX_IMAGE_BYTES, extensionOf, saveImageFile, stampOf, stemOf } from './images'
+
+const roots: string[] = []
+
+function workspace(): string {
+  const root = mkdtempSync(join(tmpdir(), 'mdedit-image-'))
+  roots.push(root)
+  return root
+}
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+it('maps MIME types to extensions and falls back to png', () => {
+  expect(extensionOf('image/png')).toBe('png')
+  expect(extensionOf('image/jpeg')).toBe('jpg')
+  expect(extensionOf('image/svg+xml')).toBe('svg')
+  expect(extensionOf('image/x-unknown')).toBe('png')
+})
+
+it('builds a timestamp and strips the document extension for the asset name', () => {
+  expect(stampOf(new Date(2026, 11, 15, 9, 5, 7))).toBe('20261215-090507')
+  expect(stemOf('D:/notes/周报 2026.md')).toBe('周报 2026')
+  expect(stemOf('/tmp/a:b.md')).toBe('a_b')
+})
+
+it('writes into assets/ and returns a URL-encoded relative path', async () => {
+  const root = workspace()
+  const document = join(root, '中文 文档.md')
+  writeFileSync(document, '# 标题\n', 'utf-8')
+  const data = new Uint8Array([1, 2, 3, 4])
+
+  const saved = await saveImageFile({
+    documentPath: document,
+    data,
+    mime: 'image/png',
+    now: new Date(2026, 11, 15, 9, 5, 7)
+  })
+
+  expect(saved.relativePath).toBe('assets/%E4%B8%AD%E6%96%87%20%E6%96%87%E6%A1%A3-20261215-090507-1.png')
+  expect(saved.absolutePath).toBe(join(root, 'assets', '中文 文档-20261215-090507-1.png'))
+  expect(saved.size).toBe(4)
+  expect(Array.from(readFileSync(saved.absolutePath))).toEqual([1, 2, 3, 4])
+})
+
+it('avoids overwriting an existing asset by appending a sequence', async () => {
+  const root = workspace()
+  const document = join(root, '笔记.md')
+  writeFileSync(document, '', 'utf-8')
+  const now = new Date(2026, 11, 15, 9, 5, 7)
+
+  const first = await saveImageFile({ documentPath: document, data: new Uint8Array([1]), mime: 'image/png', now })
+  const second = await saveImageFile({ documentPath: document, data: new Uint8Array([2]), mime: 'image/png', now })
+
+  expect(first.relativePath).toContain('-1.png')
+  expect(second.relativePath).toContain('-2.png')
+  expect(Array.from(readFileSync(second.absolutePath))).toEqual([2])
+})
+
+it('rejects non-image MIME, empty payloads and files over 20 MB', async () => {
+  const root = workspace()
+  const document = join(root, 'a.md')
+  writeFileSync(document, '', 'utf-8')
+
+  await expect(saveImageFile({ documentPath: document, data: new Uint8Array([1]), mime: 'text/plain' }))
+    .rejects.toThrow('只能插入图片文件')
+  await expect(saveImageFile({ documentPath: document, data: new Uint8Array(), mime: 'image/png' }))
+    .rejects.toThrow('图片内容为空')
+  await expect(saveImageFile({ documentPath: document, data: new Uint8Array(MAX_IMAGE_BYTES + 1), mime: 'image/png' }))
+    .rejects.toThrow('20 MB')
+})

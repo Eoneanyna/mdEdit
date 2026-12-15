@@ -38,12 +38,36 @@ import { extractTableBlocks, preserveOriginalTables, type TableBlock } from './t
 export type MarkdownChangeHandler = (markdown: string) => void
 export type EditorMode = 'markdown' | 'text'
 
+/** 图片上传与显示由宿主注入:编辑器本身不持有文档路径 */
+export interface EditorHooks {
+  /** 把图片交给主进程落盘,返回写入 Markdown 的相对路径;null 表示未落盘 */
+  uploadImage?: (file: File) => Promise<string | null>
+  /** 把 Markdown 里的相对图片路径解析为可加载地址 */
+  resolveImageUrl?: (src: string) => Promise<string>
+}
+
 /**
  * 序列化器总会在文档末尾补换行,数量与原文未必一致。
  * 统一收敛为单个换行,避免「打开后直接保存」也把文件改掉。
  */
 function normalizeTail(markdown: string): string {
   return markdown.replace(/\n+$/, '\n')
+}
+
+/** 在指定位置插入图片块;位置越界时夹到文档范围内 */
+function insertImageNode(view: EditorView, src: string, position: number): { ok: boolean; next: number } {
+  const type = view.state.schema.nodes['image-block']
+  if (!type) return { ok: false, next: position }
+  const node = type.create({ src })
+  const safe = Math.max(0, Math.min(position, view.state.doc.content.size))
+  // 光标常在段落内部;先按块级边界拆分,否则图片会被 ProseMirror 归位到段落后
+  const $pos = view.state.doc.resolve(safe)
+  const insertAt = $pos.depth > 0 ? $pos.after($pos.depth) : safe
+  const tr = view.state.tr.insert(insertAt, node)
+  const next = Math.min(tr.doc.content.size, insertAt + node.nodeSize)
+  tr.setSelection(TextSelection.near(tr.doc.resolve(next)))
+  view.dispatch(tr.scrollIntoView())
+  return { ok: true, next }
 }
 
 export interface EditorSearch {
@@ -64,6 +88,10 @@ export interface EditorHandle {
   /** 切换 Markdown / 纯文本模式 */
   setMode: (mode: EditorMode) => void
   getMode: () => EditorMode
+  /** 在当前光标处插入一张已落盘的图片;纯文本模式返回 false */
+  insertImage: (src: string) => boolean
+  /** 在指定文档位置插入图片;用于粘贴时选区已被浏览器处理掉的场景 */
+  insertImageAt: (src: string, pos: number) => { ok: boolean; next: number }
   getSelection: () => { text: string; from: number; to: number }
   revealSource: (source: AiSource) => CitationMatch
   /** 查找替换 */
@@ -93,8 +121,23 @@ export interface EditorHandle {
  */
 export async function createEditor(
   root: HTMLElement,
-  defaultValue: string
+  defaultValue: string,
+  hooks: EditorHooks = {}
 ): Promise<EditorHandle> {
+  const uploadImage = async (file: File): Promise<string> => {
+    if (!hooks.uploadImage) throw new Error('当前文档不支持插入图片')
+    const result = await hooks.uploadImage(file)
+    if (!result) throw new Error('图片未保存')
+    return result
+  }
+  const proxyImageUrl = async (url: string): Promise<string> => {
+    if (!hooks.resolveImageUrl || /^(?:[a-z]+:|data:|blob:|#|\/)/i.test(url)) return url
+    try {
+      return await hooks.resolveImageUrl(url)
+    } catch {
+      return url
+    }
+  }
   let painterListener: (active: boolean) => void = () => {}
   let mode: EditorMode = 'markdown'
   let originalTables: TableBlock[] = extractTableBlocks(defaultValue)
@@ -112,6 +155,12 @@ export async function createEditor(
       [Crepe.Feature.Latex]: false
     },
     featureConfigs: {
+      // 图片落盘由主进程完成;相对路径在显示前解析成 file:// 地址
+      [Crepe.Feature.ImageBlock]: {
+        proxyDomURL: (url: string) => proxyImageUrl(url),
+        inlineOnUpload: (file: File) => uploadImage(file),
+        blockOnUpload: (file: File) => uploadImage(file)
+      },
       // 浮动工具栏补一个格式刷:选中源文字 -> 点刷子 -> 选中目标文字即应用
       [Crepe.Feature.Toolbar]: {
         buildToolbar: (builder) => {
@@ -202,6 +251,16 @@ export async function createEditor(
       if (mode === 'text') plainEditor.syncLayout()
     },
     getMode: () => mode,
+
+    insertImage: (src) => {
+      if (mode !== 'markdown') return false
+      return withView(currentView => insertImageNode(currentView, src, currentView.state.selection.from).ok)
+    },
+
+    insertImageAt: (src, pos) => {
+      if (mode !== 'markdown') return { ok: false, next: pos }
+      return withView(currentView => insertImageNode(currentView, src, pos))
+    },
     getSelection: () => mode === 'text'
       ? plainEditor.getSelection()
       : withView(currentView => {

@@ -9,6 +9,7 @@ import type { DocumentState } from '../state/document'
 import { baseName } from '../utils/path'
 import type { FileActions } from './file-actions'
 import type { FileTreeActions } from './file-tree-actions'
+import type { TabManager } from './tab-manager'
 
 export interface AppEventsOptions {
   editor: EditorHandle
@@ -17,6 +18,7 @@ export interface AppEventsOptions {
   treeActions: FileTreeActions
   progress: { remember: () => void }
   notify: (message: string) => void
+  tabs?: TabManager
 }
 
 export function wireAppEvents(options: AppEventsOptions): void {
@@ -26,14 +28,22 @@ export function wireAppEvents(options: AppEventsOptions): void {
   window.api.onSaveRequest(() => {
     progress.remember()
     void (async () => {
-      const saved = await files.save(false)
+      // 关窗时逐个保存所有脏标签;任一取消则中止关闭
+      const saved = options.tabs ? await options.tabs.closeAllForWindow() : await files.save(false)
       window.api.replySaveResult(saved)
     })()
   })
 
   // 当前文件被其他程序改动
   window.api.onExternalChange((filePath) => {
-    if (filePath !== doc.path) return
+    // 多标签:只处理对应标签;不在当前标签时不打断编辑
+    if (filePath !== doc.path) {
+      if (options.tabs) {
+        options.tabs.reload(filePath)
+        notify(`「${filePath.split(/[\\/]/).pop() ?? filePath}」已在外部修改,切到该标签可查看最新内容`)
+      }
+      return
+    }
     const name = baseName(filePath)
     const message = doc.dirty
       ? `「${name}」已被其他程序修改。\n\n重新载入会丢失你当前未保存的改动,确定重新载入吗?`
@@ -42,7 +52,9 @@ export function wireAppEvents(options: AppEventsOptions): void {
       notify('文件已在外部改动,当前内容未同步')
       return
     }
-    void files.openPath(filePath, true)
+    // 外部变更必须重新读盘;多标签下先重载对应标签再定位
+    if (options.tabs) void options.tabs.reload(filePath)
+    else void files.openPath(filePath, true)
   })
 
   // 应用运行期间用户又双击了文件(也可能是 AI 来源跳转)

@@ -66,6 +66,12 @@ const api: RendererApi = {
   writeFile: (filePath: string, content: string): Promise<Result<null>> =>
     ipcRenderer.invoke('file:write', filePath, content),
 
+  saveImage: (documentPath: string, data: Uint8Array, mime: string, stamp?: number) =>
+    ipcRenderer.invoke('image:save', documentPath, data, mime, stamp),
+
+  resolveImageUrl: (documentPath: string, relativePath: string) =>
+    ipcRenderer.invoke('image:resolve-url', documentPath, relativePath),
+
   createFile: (dirPath: string, name: string): Promise<Result<string>> =>
     ipcRenderer.invoke('fs:create-file', dirPath, name),
 
@@ -132,8 +138,8 @@ const api: RendererApi = {
     ipcRenderer.send('app:save-result', saved)
   },
 
-  watchFile: (filePath: string | null): void => {
-    ipcRenderer.send('file:watch', filePath)
+  watchFiles: (filePaths: string[]): void => {
+    ipcRenderer.send('file:watch', filePaths)
   },
 
   onExternalChange: (handler: (filePath: string) => void): (() => void) =>

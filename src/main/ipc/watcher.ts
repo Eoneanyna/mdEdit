@@ -2,45 +2,63 @@ import { readFile } from 'node:fs/promises'
 import { type FSWatcher, watch } from 'chokidar'
 import type { WebContents } from 'electron'
 
+/**
+ * 多标签共用一份文件监听集合:同时监听所有打开标签对应的文件。
+ * 每次保存前登记内容,用于区分「自己写入」与「外部修改」。
+ */
 let watcher: FSWatcher | null = null
-let watchedPath: string | null = null
-/** 记录本应用最后写入的内容,用于区分「自己保存」与「外部改动」 */
-let lastWrittenContent: string | null = null
+const watched = new Map<string, WebContents>()
+const lastWritten = new Map<string, string>()
 
 export function noteOwnWrite(filePath: string, content: string): void {
-  if (filePath === watchedPath) lastWrittenContent = content
+  if (watched.has(filePath)) lastWritten.set(filePath, content)
 }
 
 export async function stopWatching(): Promise<void> {
   await watcher?.close()
   watcher = null
-  watchedPath = null
-  lastWrittenContent = null
+  watched.clear()
+  lastWritten.clear()
 }
 
-/**
- * 监听当前编辑的文件。保存动作自身也会触发 change,
- * 因此回调里对比内容,与本应用刚写入的一致则不打扰用户。
- */
-export async function watchFile(filePath: string | null, sender: WebContents): Promise<void> {
-  // 目标没变就不要重建监听:重建会清掉 lastWrittenContent,
-  // 而保存产生的 change 事件往往晚于重建到达,届时会把自己的写入误判成外部改动。
-  if (filePath && filePath === watchedPath) return
-
-  await stopWatching()
-  if (!filePath) return
-
-  watchedPath = filePath
-  watcher = watch(filePath, { ignoreInitial: true })
-
-  watcher.on('change', async () => {
+async function ensureWatcher(): Promise<void> {
+  if (watcher) return
+  watcher = watch([], { ignoreInitial: true })
+  watcher.on('change', async (filePath) => {
+    const sender = watched.get(filePath)
+    if (!sender || sender.isDestroyed()) return
     try {
       const content = await readFile(filePath, 'utf-8')
-      if (content === lastWrittenContent) return
-      if (sender.isDestroyed()) return
+      if (content === lastWritten.get(filePath)) return
       sender.send('file:external-change', filePath)
     } catch {
       // 文件可能正被其他程序替换,读失败时跳过本次通知
     }
   })
+}
+
+/**
+ * 更新当前窗口要监听的文件集合。
+ * paths 为空数组或 null 时停止全部监听(最后一个标签关闭)。
+ */
+export async function watchFiles(paths: string[] | null, sender: WebContents): Promise<void> {
+  await ensureWatcher()
+  if (!watcher) return
+
+  const next = new Set(paths ?? [])
+  // 先移除该窗口不再需要的路径;unwatch 与 add 同一路径并发会丢掉监听
+  const removals: string[] = []
+  for (const [filePath, owner] of [...watched]) {
+    if (owner !== sender) continue
+    if (next.has(filePath)) continue
+    watched.delete(filePath)
+    lastWritten.delete(filePath)
+    removals.push(filePath)
+  }
+  if (removals.length) await watcher.unwatch(removals)
+  for (const filePath of next) {
+    if (watched.get(filePath) === sender) continue
+    watched.set(filePath, sender)
+    watcher.add(filePath)
+  }
 }

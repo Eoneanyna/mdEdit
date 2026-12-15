@@ -25,6 +25,12 @@ class FakeEditor implements EditorHandle {
   getMode(): 'markdown' | 'text' {
     return this.#mode
   }
+  insertImage(): boolean {
+    return false
+  }
+  insertImageAt(): { ok: boolean; next: number } {
+    return { ok: false, next: 0 }
+  }
   getSelection() { return { text: '', from: 0, to: 0 } }
   revealSource() { return 'missing' as const }
 

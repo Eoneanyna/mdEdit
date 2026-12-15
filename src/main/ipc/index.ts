@@ -4,7 +4,8 @@ import { updateDocState } from './close-guard'
 import { registerExternalIpc } from './external'
 import { registerFileIpc } from './files'
 import { registerFsOpsIpc } from './fs-ops'
-import { watchFile } from './watcher'
+import { registerImageIpc } from './images'
+import { watchFiles } from './watcher'
 import { registerWorkspaceIpc } from './workspace'
 import { takePendingFile } from '../pending-file'
 import * as store from '../store'
@@ -24,8 +25,8 @@ function registerWindowIpc(): void {
     updateDocState(window, fileName, dirty)
   })
 
-  ipcMain.on('file:watch', (event, filePath: string | null) => {
-    void watchFile(filePath, event.sender)
+  ipcMain.on('file:watch', (event, filePaths: string[] | null) => {
+    void watchFiles(filePaths, event.sender)
   })
 
   ipcMain.handle('file:recent', () => store.getRecentFiles())
@@ -55,6 +56,7 @@ export function registerIpc(): void {
   registerWorkspaceIpc()
   registerExternalIpc()
   registerFsOpsIpc()
+  registerImageIpc()
   registerWindowIpc()
   registerAiIpc()
 }

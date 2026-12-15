@@ -35,6 +35,7 @@ export const APP_SHELL_HTML = `
       </section>
     </aside>
     <div class="workbench">
+      <div class="tab-bar" id="tab-bar" role="tablist" aria-label="打开的文档"></div>
       <main class="editor-pane" id="editor-host"></main>
       <footer class="status">
         <span id="status-path">未命名</span>

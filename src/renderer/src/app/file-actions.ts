@@ -25,6 +25,12 @@ export interface FileActionsOptions {
   scheduleAutoSave: () => void
   /** 工作区切换;用于「打开的文件不在当前工作区」时重建树 */
   setWorkspace: (dirPath: string) => Promise<void>
+  /** 打开文件时交给多标签;返回 false 表示未接管,退回单文档覆盖 */
+  openInTab?: (filePath: string, restoreReading: boolean) => Promise<boolean>
+  /** 保存成功后同步标签栏 */
+  afterSave?: () => void
+  /** 单文档回退路径打开后同步监听 */
+  afterOpen?: () => void
 }
 
 export interface FileActions {
@@ -57,6 +63,8 @@ export function createFileActions(options: FileActionsOptions): FileActions {
     skipConfirm = false,
     restoreReading = true
   ): Promise<void> {
+    // 多标签模式下,打开文件不再覆盖当前文档;已打开则切换过去
+    if (options.openInTab && await options.openInTab(filePath, restoreReading)) return
     if (!skipConfirm && !confirmDiscard()) return
     progress.remember()
     const result = await window.api.readFile(filePath)
@@ -68,7 +76,7 @@ export function createFileActions(options: FileActionsOptions): FileActions {
     options.renderCount()
     options.scheduleOutlineRefresh()
     // 换文件即换监听目标
-    window.api.watchFile(result.value.path)
+    options.afterOpen?.()
     editor.focus()
     if (restoreReading) {
       const saved: ReadingProgress | null = await window.api.getReadingProgress(result.value.path)
@@ -104,12 +112,13 @@ export function createFileActions(options: FileActionsOptions): FileActions {
     const targetKind = editableKindOf(target)
     const modeChanged = targetKind !== doc.kind
     doc.markSaved(target, baseName(target), content, targetKind)
+    options.afterSave?.()
     if (modeChanged) {
       options.renderCount()
       options.scheduleOutlineRefresh()
     }
     // 另存为会改变路径,监听目标随之切换
-    window.api.watchFile(target)
+    options.afterSave?.()
     notify(`已保存 ${baseName(target)}${targetKind === 'text' ? '（纯文本）' : ''}`)
     // 新文件可能刚落到工作区里,刷新让它出现在树上
     if (tree.rootPath && target.startsWith(tree.rootPath)) await tree.refresh()
