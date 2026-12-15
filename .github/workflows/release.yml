@@ -36,7 +36,7 @@ jobs:
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # tag 与手动触发统一在这里算出版本号并校验,构建 job 依赖它,
       # 版本不对就在几秒内失败,不必等三平台打包跑完。
@@ -107,7 +107,7 @@ jobs:
               release/*.deb
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4
         with:
