@@ -149,3 +149,68 @@ test('外部修改非当前标签时只提示该标签,当前编辑不被打断'
   await win.evaluate((id: string) => (window as unknown as PageHooks).__actions.tabs.activate(id), ids[0])
   await expect.poll(() => win.evaluate(() => (window as unknown as PageHooks).__editor.getMarkdown())).toContain('甲的外部新增')
 })
+
+test('切换标签会清空查找词与高亮', async () => {
+  const { win } = harness!
+  const dir = makeWorkspace({ '甲.md': '# 甲\n\n重点一 重点二\n', '乙.md': '# 乙\n\n重点三\n' })
+  const [a, b] = ['甲.md', '乙.md'].map(name => join(dir, name))
+  await win.evaluate((p: string) => (window as unknown as PageHooks).__actions.openPath(p), a)
+  await win.evaluate((p: string) => (window as unknown as PageHooks).__actions.openPath(p), b)
+  await expect.poll(() => win.evaluate(() => (window as unknown as PageHooks).__actions.tabs.list().length)).toBe(2)
+
+  const ids = await win.evaluate(() => (window as unknown as PageHooks).__actions.tabs.list().map(tab => tab.id))
+  await win.evaluate((id: string) => (window as unknown as PageHooks).__actions.tabs.activate(id), ids[0])
+  await win.evaluate(() => (window as unknown as PageHooks).__search.open())
+  const input = win.locator('.search-bar [data-role="query"]')
+  await input.fill('重点')
+  await expect(win.locator('.search-hit')).toHaveCount(2)
+  await expect(win.locator('.search-bar__count')).toHaveText('1/2')
+
+  await win.evaluate((id: string) => (window as unknown as PageHooks).__actions.tabs.activate(id), ids[1])
+  await expect(input).toHaveValue('')
+  await expect(win.locator('.search-bar__count')).toHaveText('0/0')
+  await expect(win.locator('.search-hit')).toHaveCount(0)
+})
+
+test('点击图片用系统默认程序打开原始文件', async () => {
+  const { win, app } = harness!
+  const dir = makeWorkspace({ '图文.md': '# 图文\n\n正文\n' })
+  const file = join(dir, '图文.md')
+  await win.evaluate((p: string) => (window as unknown as PageHooks).__actions.openPath(p), file)
+  await expect.poll(() => win.evaluate(() => (window as unknown as PageHooks).__doc.name)).toBe('图文.md')
+
+  // 主进程侧记录 shell.openPath 的入参,验证点击真的走了系统打开
+  await app.evaluate(({ shell }) => {
+    const opened: string[] = []
+    ;(shell as unknown as { __openedImages: string[] }).__openedImages = opened
+    shell.openPath = async (target: string) => {
+      opened.push(target)
+      return ''
+    }
+  })
+
+  const markdown = await win.evaluate(async () => {
+    const hooks = window as unknown as { __editor: { getMarkdown(): string } }
+    const host = document.querySelector<HTMLElement>('.editor-pane')!
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0))
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([bytes], 'click.png', { type: 'image/png' }))
+    host.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+    for (let i = 0; i < 50; i += 1) {
+      const text = hooks.__editor.getMarkdown()
+      if (text.includes('![')) return text
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    return hooks.__editor.getMarkdown()
+  })
+  const relative = markdown.match(/!\[[^\]]*\]\(([^)]+)\)/)?.[1]
+  expect(relative).toMatch(/^assets\/.+\.png$/)
+
+  // 图片实际由 .image-wrapper 覆盖,点 wrapper 等价于用户单击图片
+  await win.locator('.milkdown-image-block .image-wrapper').first().click()
+  await expect.poll(() => app.evaluate(({ shell }) =>
+    (shell as unknown as { __openedImages?: string[] }).__openedImages ?? []
+  )).toEqual([join(dir, 'assets', decodeURIComponent(relative!.split('/').at(-1)!))])
+  // 单击不应把正文改脏
+  expect(await win.evaluate(() => (window as unknown as PageHooks).__editor.getMarkdown())).toContain(relative!)
+})

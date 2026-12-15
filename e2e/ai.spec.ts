@@ -462,3 +462,31 @@ test('选区问答只发送选中文字，未命中工作区时不调用模型',
   await expect(win.locator('.ai-msg--ai')).toContainText('未在本轮资料中找到足够依据')
   expect(calls).toHaveLength(1)
 })
+
+test('引用来源文档已打开时自动切回该标签并定位', async () => {
+  const { win } = harness!
+  const workspace = makeWorkspace({ '甲.md': '# 甲\n\n负责人：林知远\n', '乙.md': '# 乙\n\n其他内容\n' })
+  const [a, b] = ['甲.md', '乙.md'].map(name => join(workspace, name))
+  await configure(workspace)
+  await win.evaluate(async (paths: string[]) => {
+    const hooks = window as any
+    hooks.__actions.setAutoSave(false)
+    for (const path of paths) await hooks.__actions.openPath(path)
+  }, [a, b])
+
+  const ids = await win.evaluate(() => (window as any).__actions.tabs.list().map((tab: { id: string }) => tab.id))
+  await win.evaluate((id: string) => (window as any).__actions.tabs.activate(id), ids[0])
+  await win.locator('#ai-scope').selectOption('document')
+  await win.locator('#ai-question').fill('负责人是谁？')
+  await win.locator('#ai-send').click()
+  await expect(win.locator('#ai-send')).toBeEnabled()
+  await expect(win.locator('.ai-msg--ai')).toContainText('林知远')
+  expect(calls[0].messages.at(-1)!.content).toContain('林知远')
+
+  // 停到乙再点引用:应自动切回甲并定位到引用片段
+  await win.evaluate((id: string) => (window as any).__actions.tabs.activate(id), ids[1])
+  await expect.poll(() => win.evaluate(() => (window as any).__doc.name)).toBe('乙.md')
+  await win.locator('.ai-citation-link').click()
+  await expect.poll(() => win.evaluate(() => (window as any).__doc.name)).toBe('甲.md')
+  await expect.poll(() => win.evaluate(() => (window as any).__editor.getSelection().text)).toContain('林知远')
+})

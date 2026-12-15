@@ -161,6 +161,8 @@ export interface RendererApi {
   saveImage: (documentPath: string, data: Uint8Array, mime: string, stamp?: number) => Promise<Result<SavedImage>>
   /** 解析文档内相对图片路径,返回本地可加载的地址 */
   resolveImageUrl: (documentPath: string, relativePath: string) => Promise<Result<string>>
+  /** 用系统默认程序打开文档内的图片 */
+  openImage: (documentPath: string, relativePath: string) => Promise<Result<null>>
   /** 写入文本内容 */
   writeFile: (filePath: string, content: string) => Promise<Result<null>>
 

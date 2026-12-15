@@ -72,6 +72,9 @@ const api: RendererApi = {
   resolveImageUrl: (documentPath: string, relativePath: string) =>
     ipcRenderer.invoke('image:resolve-url', documentPath, relativePath),
 
+  openImage: (documentPath: string, relativePath: string): Promise<Result<null>> =>
+    ipcRenderer.invoke('image:open', documentPath, relativePath),
+
   createFile: (dirPath: string, name: string): Promise<Result<string>> =>
     ipcRenderer.invoke('fs:create-file', dirPath, name),
 

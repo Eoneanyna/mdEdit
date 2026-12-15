@@ -38,6 +38,12 @@ async function bootstrap(): Promise<void> {
       if (!documentPath) return src
       const result = await window.api.resolveImageUrl(documentPath, src)
       return result.ok ? result.value : src
+    },
+    openImage: async (src) => {
+      const documentPath = activeDocument?.path
+      if (!documentPath) return
+      const result = await window.api.openImage(documentPath, src)
+      if (!result.ok) notify(`打开图片失败:${result.error}`)
     }
   })
   const doc = new DocumentState(editor, SAMPLE_DOC_NAME)
@@ -102,6 +108,9 @@ async function bootstrap(): Promise<void> {
     onError: notify
   })
 
+  // 查找栏晚于标签管理器创建,用 holder 把「切换标签即清空查找」接进去
+  let resetSearch = (): void => {}
+
   /** 多标签先于文件动作创建,打开路径时由它接管 */
   const tabs = createTabManager({
     editor,
@@ -111,6 +120,7 @@ async function bootstrap(): Promise<void> {
     progress,
     notify,
     save: () => bind.files.save(false),
+    resetSearch: () => resetSearch(),
     afterActivate: () => {
       renderCount()
       scheduleOutlineRefresh()
@@ -201,8 +211,9 @@ async function bootstrap(): Promise<void> {
     scheduleOutlineRefresh()
     bind.autoSave.schedule()
   })
+  resetSearch = searchBar.reset
 
-  const ai = createAiPanelWiring(editor, doc, notify)
+  const ai = createAiPanelWiring(editor, doc, notify, { tabs })
   bind.ai = ai
 
   window.api.onAutoSaveChanged((enabled) => {

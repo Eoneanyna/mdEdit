@@ -8,16 +8,22 @@ import { documentHash } from '../editor/citation'
 import type { EditorHandle } from '../editor/editor'
 import type { DocumentState } from '../state/document'
 import { el } from './dom'
+import type { TabManager } from './tab-manager'
 
 export interface AiPanelWiring {
   toggle: (force?: boolean) => void
   panel: ReturnType<typeof createAiPanel>
 }
 
+export interface AiPanelWiringOptions {
+  tabs?: TabManager
+}
+
 export function createAiPanelWiring(
   editor: EditorHandle,
   doc: DocumentState,
-  notify: (message: string) => void
+  notify: (message: string) => void,
+  options: AiPanelWiringOptions = {}
 ): AiPanelWiring {
   const panel = createAiPanel(el('#ai-panel'), {
     getWorkspace: () => window.api.getWorkspacePath(),
@@ -32,8 +38,23 @@ export function createAiPanelWiring(
         ...(kind === 'selection' ? { selectionFrom: selection.from, selectionTo: selection.to } : {}) }
     },
     revealContext: async source => {
-      if (source.path !== (doc.path || undefined) || source.title !== doc.name || source.documentHash !== await documentHash(editor.getMarkdown())) {
-        throw new Error('该引用来自当时的编辑快照；当前文档已切换或内容已变化，请切回原文档并重新提问')
+      // 来源文档已打开时自动切过去;没打开才提示用户先打开
+      if (source.path && options.tabs) {
+        const opened = options.tabs.tabs().find(tab => tab.path === source.path)
+        if (!opened) {
+          throw new Error(`该引用来自「${source.title}」，该文档尚未打开，请先打开后再定位引用`)
+        }
+        if (options.tabs.activeId() !== opened.id) await options.tabs.activate(opened.id)
+      } else if (options.tabs) {
+        // 未保存文档没有路径,按标签名找回对应的空白标签
+        const opened = options.tabs.tabs().find(tab => tab.path === null && tab.name === source.title)
+        if (opened && options.tabs.activeId() !== opened.id) await options.tabs.activate(opened.id)
+      }
+      if (source.path !== (doc.path || undefined)) {
+        throw new Error('该引用来自当时的编辑快照；当前文档已切换，请切回原文档并重新提问')
+      }
+      if (source.title !== doc.name || source.documentHash !== await documentHash(editor.getMarkdown())) {
+        throw new Error('该引用来自当时的编辑快照；文档内容已变化，请重新提问')
       }
       const match = editor.revealSource(source)
       if (match === 'missing') throw new Error('未找到引用片段，请重新提问')

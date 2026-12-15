@@ -44,6 +44,8 @@ export interface EditorHooks {
   uploadImage?: (file: File) => Promise<string | null>
   /** 把 Markdown 里的相对图片路径解析为可加载地址 */
   resolveImageUrl?: (src: string) => Promise<string>
+  /** 点击图片时用系统默认程序打开原始文件 */
+  openImage?: (src: string) => void | Promise<void>
 }
 
 /**
@@ -210,6 +212,24 @@ export async function createEditor(
   const ctx: Ctx = crepe.editor.action((c) => c)
   const view = ctx.get(editorViewCtx)
   const detachTableMenu = attachTableContextMenu(view, () => ctx)
+  // 单击图片用系统看图程序打开;仅图片块生效,不影响文本选中与编辑
+  const onImageClick = (event: MouseEvent): void => {
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+    const block = target.closest<HTMLElement>('.milkdown-image-block')
+    if (!block || !hooks.openImage) return
+    // 图片块上的操作按钮、标题输入不应触发打开原图
+    if (target.closest('input, textarea, .operation')) return
+    try {
+      const pos = view.posAtDOM(block, 0)
+      const node = view.state.doc.nodeAt(pos) ?? view.state.doc.nodeAt(Math.max(0, pos - 1))
+      const src = node?.type.name === 'image-block' ? String(node.attrs.src ?? '') : ''
+      if (src) void Promise.resolve(hooks.openImage(src)).catch(() => {})
+    } catch {
+      // 图片节点刚被替换时可能拿不到位置,忽略这次点击
+    }
+  }
+  root.addEventListener('click', onImageClick)
   const plainEditor = new PlainTextEditor({
     onInput: (content) => {
       if (mode !== 'text') return
@@ -335,6 +355,7 @@ export async function createEditor(
     },
 
     destroy: async () => {
+      root.removeEventListener('click', onImageClick)
       detachTableMenu()
       plainEditor.destroy()
       await crepe.destroy()

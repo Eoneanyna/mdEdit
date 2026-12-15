@@ -4,6 +4,8 @@ export interface SearchBarHandle {
   open: () => void
   close: () => void
   isOpen: () => boolean
+  /** 清空查询词、计数与编辑器内的高亮,用于切换标签后回到干净状态 */
+  reset: () => void
 }
 
 /** 输入后延迟多久才真正检索,避免每敲一个字就全文扫描 */
@@ -109,5 +111,12 @@ export function createSearchBar(
     search.clear()
   }
 
-  return { open, close, isOpen: () => !bar.hidden }
+  function reset(): void {
+    window.clearTimeout(typingTimer)
+    queryInput.value = ''
+    renderCount(0, 0)
+    search.clear()
+  }
+
+  return { open, close, reset, isOpen: () => !bar.hidden }
 }

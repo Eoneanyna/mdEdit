@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { MAX_IMAGE_BYTES, extensionOf, saveImageFile, stampOf, stemOf } from './images'
+import { MAX_IMAGE_BYTES, extensionOf, imageFilePath, saveImageFile, stampOf, stemOf } from './images'
 
 const roots: string[] = []
 
@@ -73,4 +73,18 @@ it('rejects non-image MIME, empty payloads and files over 20 MB', async () => {
     .rejects.toThrow('图片内容为空')
   await expect(saveImageFile({ documentPath: document, data: new Uint8Array(MAX_IMAGE_BYTES + 1), mime: 'image/png' }))
     .rejects.toThrow('20 MB')
+})
+
+it('resolves an asset relative to the document and blocks escapes', async () => {
+  const root = workspace()
+  const document = join(root, '笔记.md')
+  writeFileSync(document, '', 'utf-8')
+  mkdirSync(join(root, 'assets'), { recursive: true })
+  const target = join(root, 'assets', '图 片.png')
+  writeFileSync(target, '', 'utf-8')
+
+  expect(await imageFilePath(document, 'assets/%E5%9B%BE%20%E7%89%87.png')).toBe(target)
+  await expect(imageFilePath(document, '../secret.png')).rejects.toThrow('文档所在目录内')
+  await expect(imageFilePath(document, 'file:///etc/passwd')).rejects.toThrow('相对路径')
+  await expect(imageFilePath(document, 'assets/missing.png')).rejects.toThrow('图片文件不存在')
 })

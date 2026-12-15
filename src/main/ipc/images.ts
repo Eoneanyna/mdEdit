@@ -7,7 +7,7 @@
 import { access, mkdir, open, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ipcMain } from 'electron'
+import { ipcMain, shell } from 'electron'
 import type { SavedImage } from '@shared/ipc'
 import { guard } from './guard'
 
@@ -52,6 +52,19 @@ async function exists(target: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** 把文档内的相对图片路径解析为绝对路径;拒绝绝对 URL 与目录穿越 */
+export async function imageFilePath(documentPath: string, relativePath: string): Promise<string> {
+  if (/^[a-z]+:/i.test(relativePath)) throw new Error('只允许解析相对路径')
+  const documentDir = resolve(dirname(documentPath))
+  const decoded = decodeURIComponent(relativePath)
+  const absolute = resolve(documentDir, decoded)
+  if (!absolute.startsWith(documentDir + sep)) {
+    throw new Error('图片路径必须位于文档所在目录内')
+  }
+  if (!(await exists(absolute))) throw new Error('图片文件不存在')
+  return absolute
 }
 
 /** 编码每一段路径,保留 / 分隔符 */
@@ -139,14 +152,18 @@ export function registerImageIpc(): void {
 
   ipcMain.handle('image:resolve-url', (_event, documentPath: string, relativePath: string) =>
     guard(async () => {
-      if (/^[a-z]+:/i.test(relativePath)) throw new Error('只允许解析相对路径')
-      const decoded = decodeURIComponent(relativePath)
-      const absolute = resolve(dirname(documentPath), decoded)
-      if (!absolute.startsWith(resolve(dirname(documentPath)) + sep)) {
-        throw new Error('图片路径必须位于文档所在目录内')
-      }
-      if (!(await exists(absolute))) throw new Error('图片文件不存在')
+      const absolute = await imageFilePath(documentPath, relativePath)
       return pathToFileURL(absolute).toString()
+    })
+  )
+
+  // 用系统默认看图程序打开;先做与显示相同的路径校验,避免越权打开任意文件
+  ipcMain.handle('image:open', (_event, documentPath: string, relativePath: string) =>
+    guard(async () => {
+      const absolute = await imageFilePath(documentPath, relativePath)
+      const message = await shell.openPath(absolute)
+      if (message) throw new Error(message)
+      return null
     })
   )
 }

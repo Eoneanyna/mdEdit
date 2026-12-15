@@ -28,6 +28,8 @@ export interface TabManagerOptions {
   progress: ReadingProgressTracker
   notify: (message: string) => void
   save: () => Promise<boolean>
+  /** 切换标签后清空查找状态;由宿主接到查找栏 */
+  resetSearch?: () => void
   /** 标签激活后刷新状态栏、大纲与字数 */
   afterActivate: () => void
 }
@@ -145,6 +147,10 @@ export function createTabManager(options: TabManagerOptions): TabManager {
     restoreRatio(snapshot.ratio)
   }
 
+  function resetSearch(): void {
+    options.resetSearch?.()
+  }
+
   async function activateTab(id: string): Promise<void> {
     if (switching || id === store.activeId) return
     const target = store.tabs.find(tab => tab.id === id)
@@ -156,6 +162,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
       store.activate(id)
       const snapshot = snapshots.get(id)
       if (snapshot) apply(snapshot)
+      resetSearch()
       syncWatch()
       render()
       options.afterActivate()
@@ -196,6 +203,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
       try {
         const snapshot = snapshots.get(next.id)
         if (snapshot) apply(snapshot)
+        resetSearch()
         syncWatch()
         options.afterActivate()
       } finally {
@@ -203,6 +211,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
       }
     } else if (!next) {
       doc.reset('', 'markdown')
+      resetSearch()
       syncWatch()
       options.afterActivate()
     }
@@ -240,6 +249,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
       kind
     })
     store.update(tab.id, { dirty: false })
+    resetSearch()
     syncWatch()
     render()
     options.afterActivate()
@@ -292,6 +302,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
       ratio: 0,
       kind
     })
+    resetSearch()
     syncWatch()
     render()
     options.afterActivate()
