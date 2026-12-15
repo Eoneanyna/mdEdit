@@ -1,0 +1,91 @@
+/* 编辑区排版、纯文本编辑器与格式刷光标。 */
+
+/* 编辑区占满剩余高度,滚动条交给它自己。
+   注意:类名不能叫 .editor —— milkdown 的 ProseMirror 元素自带 editor 类,
+   同名会让这里的 overflow 规则落到编辑区上,形成嵌套滚动容器。 */
+.editor-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.editor-pane.is-plain-text {
+  overflow: hidden;
+}
+
+.editor-pane.is-plain-text .milkdown {
+  display: none;
+}
+
+.plain-text-editor {
+  display: none;
+  position: relative;
+  height: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.editor-pane.is-plain-text .plain-text-editor {
+  display: block;
+}
+
+.plain-text-editor__backdrop,
+.plain-text-editor__input {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.75;
+  letter-spacing: normal;
+  tab-size: 4;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  padding: 48px 32px 120px;
+}
+
+.plain-text-editor__backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  color: transparent;
+  z-index: 0;
+}
+
+.plain-text-editor__backdrop mark {
+  color: transparent;
+}
+
+.plain-text-editor__input {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  caret-color: var(--fg);
+  overflow-y: auto;
+}
+
+/* Typora 式的单栏排版:内容居中并限制行宽,避免宽屏下一行拉太长 */
+.editor-pane .milkdown {
+  background: var(--bg);
+}
+
+.editor-pane .milkdown .ProseMirror {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 48px 32px 40vh 32px;
+}
+
+/* 格式刷已拾取格式,等待用户选中目标文字 */
+.editor-pane .ProseMirror.mdedit-painter-active {
+  cursor: crosshair;
+}

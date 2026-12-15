@@ -4,6 +4,8 @@ dist/
 release/
 test-results/
 playwright-report/
+blob-report/
+*.tsbuildinfo
 *.log
 npm-debug.log*
 .DS_Store
@@ -27,12 +29,14 @@ rag-service/smoke_test.py
 # 一次性修复/补丁脚本与备份文件,不进版本库
 *.bak
 *.orig
+*.rej
 fix.js
 fix3.js
 fix_ai.js
 fix_title.js
 add_menu.js
 patch_*.py
+*.local
 
 # build/ 下只收版构建实际使用的图标与其源图,其余为中间素材
 build/*.png

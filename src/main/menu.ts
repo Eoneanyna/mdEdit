@@ -1,8 +1,9 @@
 import { basename } from 'node:path'
-import { app, BrowserWindow, dialog, Menu, type MenuItemConstructorOptions, shell } from 'electron'
+import { BrowserWindow, dialog, Menu, type MenuItemConstructorOptions, shell } from 'electron'
 import type { MenuChannel } from '@shared/ipc'
 import pkg from '../../package.json'
 import * as store from './store'
+import { appVersion } from './app-version'
 
 const isMac = process.platform === 'darwin'
 const APP_NAME = 'mdEdit'
@@ -132,7 +133,7 @@ export function buildAppMenu(): void {
               const { response } = await dialog.showMessageBox({
                 type: 'info',
                 title: `关于 ${APP_NAME}`,
-                message: `${APP_NAME} ${app.getVersion()}`,
+                message: `${APP_NAME} ${appVersion()}`,
                 detail: [
                   pkg.description,
                   '',

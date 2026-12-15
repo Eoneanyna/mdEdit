@@ -1,0 +1,79 @@
+name: smoke
+
+# 定期验证真实链路:内置检索程序、联网检索与（可选）真实模型问答。
+# 真实模型冒烟只在配置 OPENROUTER_API_KEY 时执行,缺 secret 时明确跳过而不是失败。
+on:
+  schedule:
+    # 每周一 03:00 UTC
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  retrieval:
+    name: bundled retrieval + hybrid search
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install retrieval service dependencies
+        run: pip install -r rag-service/requirements.txt
+
+      - name: Build bundled retrieval
+        run: npm run build:rag
+
+      - name: Frozen retrieval bundle smoke
+        run: node scripts/test-rag-bundle.cjs
+
+      - name: Real public web + local notes hybrid smoke
+        run: node scripts/test-hybrid-search.cjs
+
+  real-model:
+    name: real model smoke (optional)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install retrieval service dependencies
+        run: pip install -r rag-service/requirements.txt
+
+      # Key 只经 stdin 传入脚本,不写文件、不进入命令行参数或日志。
+      - name: Real OpenRouter smoke
+        if: env.OPENROUTER_API_KEY != ''
+        run: |
+          set -euo pipefail
+          printf '%s' "$OPENROUTER_API_KEY" | node scripts/ai-smoke.cjs python
+
+      - name: Skip real model smoke
+        if: env.OPENROUTER_API_KEY == ''
+        run: echo "::notice::未配置 OPENROUTER_API_KEY，跳过真实模型冒烟；内置检索冒烟仍会执行。"

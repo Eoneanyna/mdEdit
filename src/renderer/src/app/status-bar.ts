@@ -1,0 +1,48 @@
+/**
+ * 状态栏:路径、未保存标记、纯文本模式提示、字数与临时提示。
+ * 文档状态由 DocumentState 推送,字数来自编辑器渲染后的正文。
+ */
+
+import type { DocumentSnapshot } from '../state/document'
+import type { EditorHandle } from '../editor/editor'
+import { countText } from '../state/word-count'
+import { el } from './dom'
+
+export interface StatusBar {
+  notify: (message: string) => void
+  renderCount: () => void
+  updateDocument: (snapshot: DocumentSnapshot, plainText: boolean) => void
+}
+
+export function createStatusBar(editor: EditorHandle): StatusBar {
+  const hintEl = el('#status-hint')
+  const countEl = el('#status-count')
+  const pathEl = el('#status-path')
+  const modeEl = el('#status-mode')
+
+  let hintTimer: number | undefined
+  const notify = (message: string): void => {
+    hintEl.textContent = message
+    window.clearTimeout(hintTimer)
+    hintTimer = window.setTimeout(() => (hintEl.textContent = ''), 4000)
+  }
+
+  // 统计渲染后的正文而非 Markdown 源码,否则 ** 、# 等标记会被计入
+  const renderCount = (): void => {
+    const stats = countText(editor.getText())
+    countEl.textContent = `${stats.words} 字`
+    countEl.title = [
+      `字数 ${stats.words}`,
+      `字符 ${stats.characters}(含空格 ${stats.charactersWithSpaces})`,
+      `行数 ${stats.lines}`
+    ].join('\n')
+  }
+
+  const updateDocument = (snapshot: DocumentSnapshot, plainText: boolean): void => {
+    pathEl.textContent = `${snapshot.dirty ? '● ' : ''}${snapshot.path ?? snapshot.name}`
+    modeEl.hidden = !plainText
+    modeEl.textContent = plainText ? '纯文本' : ''
+  }
+
+  return { notify, renderCount, updateDocument }
+}

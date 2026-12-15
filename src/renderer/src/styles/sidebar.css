@@ -1,0 +1,110 @@
+/* 侧边栏容器、顶部标签与共用标题栏。 */
+
+.sidebar {
+  width: var(--sidebar-width);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border);
+  user-select: none;
+}
+
+/* 顶部标签:文件树与大纲共用左栏,同一时刻只显示一个 */
+.sidebar__tabs {
+  height: 34px;
+  flex-shrink: 0;
+  display: flex;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar__tab {
+  flex: 1;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.sidebar__tab:hover {
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+
+.sidebar__tab.is-active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.sidebar__panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar__panel.is-hidden {
+  display: none;
+}
+
+.sidebar__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0;
+}
+
+.sidebar__header {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar__title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--fg-muted);
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 文件名要保持原样,大写会把 .md 变成 .MD */
+.sidebar__title--filename {
+  text-transform: none;
+}
+
+.sidebar__action {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sidebar__action:hover {
+  background: var(--bg-hover);
+}
+
+/* 筛选生效时让按钮显出状态,避免用户忘了自己开着筛选 */
+.sidebar__action.is-on {
+  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+}

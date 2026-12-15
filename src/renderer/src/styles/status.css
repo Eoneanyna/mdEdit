@@ -1,0 +1,38 @@
+/* 底部状态栏与纯文本模式标记。 */
+
+.status {
+  height: var(--status-height);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 14px;
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  user-select: none;
+}
+
+.status > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status__hint {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.status__mode {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--fg-muted);
+  font-size: 11px;
+}

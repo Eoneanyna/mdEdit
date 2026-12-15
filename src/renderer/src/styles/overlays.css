@@ -1,0 +1,174 @@
+/* 通用浮层菜单、输入对话框与检查更新对话框。 */
+
+.popup {
+  position: fixed;
+  z-index: 100;
+  min-width: 180px;
+  max-width: 360px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.popup__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--fg);
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.popup__item:hover {
+  background: var(--bg-hover);
+}
+
+/* 固定宽度,保证有勾与无勾时文字不左右跳动 */
+.popup__check {
+  flex-shrink: 0;
+  width: 14px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.popup__body {
+  min-width: 0;
+  flex: 1;
+}
+
+.popup__label {
+  display: block;
+}
+
+.popup__hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup__divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+.prompt-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 32%);
+}
+
+.prompt {
+  width: 320px;
+  padding: 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 24%);
+}
+
+.prompt__title {
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.prompt__input {
+  width: 100%;
+  padding: 6px 10px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  outline: none;
+}
+
+.prompt__input:focus {
+  border-color: var(--accent);
+}
+
+/* 常驻占位,有无错误时对话框高度不跳动 */
+.prompt__error {
+  min-height: 18px;
+  padding-top: 4px;
+  font-size: 12px;
+  color: #cf222e;
+}
+
+.prompt__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.prompt__btn {
+  padding: 5px 14px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.prompt__btn:hover {
+  background: var(--bg-hover);
+}
+
+.prompt__btn--primary {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* 检查更新对话框:沿用 prompt 的外观,多一行正文与一句隐私说明 */
+.update-dialog__body {
+  min-height: 40px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--fg);
+}
+
+.update-dialog__hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.update-dialog__note {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.prompt__btn--primary:hover {
+  filter: brightness(1.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  .prompt__error {
+    color: #ff7b72;
+  }
+}

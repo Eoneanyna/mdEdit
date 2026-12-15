@@ -25,6 +25,7 @@
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
     "build": "electron-vite build",
+    "clean": "node scripts/clean.cjs",
     "build:rag": "node scripts/build-rag.cjs",
     "prebuild:win": "npm run build:rag",
     "prebuild:mac": "npm run build:rag",
@@ -42,13 +43,27 @@
   "devDependencies": {
     "@playwright/test": "^1.62.1",
     "@types/node": "^26.2.0",
-    "electron": "^43.4.1",
-    "electron-builder": "^26.15.3",
+    "electron": "^43.9.2",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
     "jsdom": "^29.1.1",
     "typescript": "^7.0.2",
-    "vite": "^7.3.6",
-    "vitest": "^4.1.11"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "dompurify": "^3.5.1",
+    "cross-spawn": "^7.1.2",
+    "brace-expansion@1": "^1.1.22",
+    "brace-expansion@2": "^2.1.8",
+    "brace-expansion@5": "^5.1.4",
+    "undici@6": "^6.29.2",
+    "undici@7": "^7.30.5",
+    "@xmldom/xmldom": "^0.8.15",
+    "fast-uri": "^3.1.9",
+    "js-yaml": "^4.3.3",
+    "tar": "^8.1.8",
+    "css-what": "^8.1.0"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

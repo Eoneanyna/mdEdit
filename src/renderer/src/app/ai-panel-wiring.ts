@@ -1,0 +1,54 @@
+/**
+ * AI 面板与编辑器的接线:抽屉开关、文档上下文、引用定位。
+ * 面板自身的渲染留在 ai/ai-panel.ts。
+ */
+
+import { createAiPanel } from '../ai/ai-panel'
+import { documentHash } from '../editor/citation'
+import type { EditorHandle } from '../editor/editor'
+import type { DocumentState } from '../state/document'
+import { el } from './dom'
+
+export interface AiPanelWiring {
+  toggle: (force?: boolean) => void
+  panel: ReturnType<typeof createAiPanel>
+}
+
+export function createAiPanelWiring(
+  editor: EditorHandle,
+  doc: DocumentState,
+  notify: (message: string) => void
+): AiPanelWiring {
+  const panel = createAiPanel(el('#ai-panel'), {
+    getWorkspace: () => window.api.getWorkspacePath(),
+    getContext: async (kind, allowUnsaved) => {
+      const content = editor.getMarkdown()
+      const dirty = doc.dirty || !doc.path
+      if (dirty && !allowUnsaved) throw new Error('请先保存文档，或勾选“包含未保存内容”')
+      const selection = editor.getSelection()
+      if (kind === 'selection' && !selection.text.trim()) throw new Error('请先在编辑器中选中需要询问的文字')
+      return { kind, name: doc.name, path: doc.path, content: kind === 'selection' ? selection.text : content,
+        documentHash: await documentHash(content), dirty, allowUnsaved,
+        ...(kind === 'selection' ? { selectionFrom: selection.from, selectionTo: selection.to } : {}) }
+    },
+    revealContext: async source => {
+      if (source.path !== (doc.path || undefined) || source.title !== doc.name || source.documentHash !== await documentHash(editor.getMarkdown())) {
+        throw new Error('该引用来自当时的编辑快照；当前文档已切换或内容已变化，请切回原文档并重新提问')
+      }
+      const match = editor.revealSource(source)
+      if (match === 'missing') throw new Error('未找到引用片段，请重新提问')
+      notify(match === 'exact' ? '已定位编辑快照中的引用' : '仅定位到部分内容，请核对引用')
+    }
+  })
+
+  const drawer = document.querySelector<HTMLElement>('#ai-drawer')
+  const close = document.querySelector<HTMLButtonElement>('#ai-drawer-close')
+  let open = false
+  const toggle = (force?: boolean): void => {
+    open = force === undefined ? !open : force
+    drawer?.classList.toggle('is-open', open)
+  }
+  close?.addEventListener('click', () => toggle(false))
+
+  return { toggle, panel }
+}

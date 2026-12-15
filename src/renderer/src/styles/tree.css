@@ -1,0 +1,68 @@
+/* 文件树列表、图标与空状态。 */
+
+.tree,
+.tree__children {
+  list-style: none;
+}
+
+.tree__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding-right: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tree__row:hover {
+  background: var(--bg-hover);
+}
+
+.tree__row.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tree__arrow {
+  width: 12px;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--fg-muted);
+  text-align: center;
+}
+
+.tree__icon {
+  width: 14px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.tree__icon--markdown {
+  color: var(--kind-markdown);
+}
+.tree__icon--text {
+  color: var(--kind-text);
+}
+.tree__icon--word {
+  color: var(--kind-word);
+}
+.tree__icon--excel {
+  color: var(--kind-excel);
+}
+
+.tree__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree__empty {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  text-align: center;
+}

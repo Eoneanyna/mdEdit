@@ -1,6 +1,6 @@
-import { app, net } from 'electron'
+import { net } from 'electron'
 import type { Result } from '@shared/ipc'
-import pkg from '../../package.json'
+import { appVersion } from './app-version'
 import {
   evaluateRelease,
   parseReleaseResponse,
@@ -21,9 +21,8 @@ export async function checkForUpdates(options: CheckOptions = {}): Promise<Resul
   const fetchImpl: typeof fetch =
     options.fetchImpl ?? ((input, init) => net.fetch(input instanceof URL ? input.href : input, init))
   const url = options.url ?? RELEASES_API_URL
-  // 未打包运行(含 e2e)时 app.getVersion() 会回落到 Electron 版本,
-  // 版本号一律以 package.json 为准,打包后两者一致。
-  const currentVersion = options.currentVersion ?? pkg.version
+  // 版本号由主进程统一解析;测试可显式注入。
+  const currentVersion = options.currentVersion ?? appVersion()
 
   try {
     const response = await fetchImpl(url, {
