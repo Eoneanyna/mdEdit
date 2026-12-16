@@ -887,4 +887,93 @@ describe('第三阶段健壮性与体验', () => {
     })
     expect(events).toContainEqual(expect.objectContaining({ type: 'network-restored' }))
   })
+
+  it('离线后台检查保留 available 状态与版本,恢复后遵守自动检查偏好', async () => {
+    for (const autoCheck of [true, false]) {
+      const { controller, fake, events, setOnline } = setup({ autoCheck })
+      fake.setCheckResult({
+        isUpdateAvailable: true,
+        updateInfo: {
+          version: '0.4.0',
+          releaseNotes: '0.4.0 功能摘要',
+          files: [{ url: 'mdEdit-0.4.0-win-x64.exe', sha512: 'test-sha512' }]
+        }
+      })
+      await controller.check({ manual: false })
+      expect(controller.getSnapshot()).toMatchObject({
+        status: 'available',
+        availableVersion: '0.4.0',
+        releaseNotes: '0.4.0 功能摘要'
+      })
+
+      setOnline(false)
+      controller.handleNetworkChange(false)
+      await controller.check({ manual: false })
+      expect(fake.calls.check).toBe(1)
+      expect(controller.getSnapshot()).toMatchObject({
+        status: 'available',
+        availableVersion: '0.4.0',
+        releaseNotes: '0.4.0 功能摘要',
+        offline: true
+      })
+
+      setOnline(true)
+      controller.handleNetworkChange(true)
+      await flush()
+      expect(fake.calls.check).toBe(1)
+      expect(fake.calls.download).toBe(0)
+      expect(events).toContainEqual(expect.objectContaining({ type: 'network-restored' }))
+      expect(controller.getSnapshot()).toMatchObject({
+        status: 'available',
+        availableVersion: '0.4.0',
+        releaseNotes: '0.4.0 功能摘要',
+        offline: false
+      })
+    }
+  })
+
+  it('离线后台检查保留 downloaded 状态与版本,恢复后遵守自动检查偏好', async () => {
+    for (const autoCheck of [true, false]) {
+      const { controller, fake, events, setOnline } = setup({ autoUpdate: true, autoCheck })
+      fake.setCheckResult({
+        isUpdateAvailable: true,
+        updateInfo: {
+          version: '0.4.0',
+          releaseNotes: '0.4.0 功能摘要',
+          files: [{ url: 'mdEdit-0.4.0-win-x64.exe', sha512: 'test-sha512' }]
+        }
+      })
+      await controller.check({ manual: false })
+      await vi.waitFor(() => expect(controller.getSnapshot().status).toBe('downloaded'))
+      expect(controller.getSnapshot()).toMatchObject({
+        status: 'downloaded',
+        availableVersion: '0.4.0',
+        releaseNotes: '0.4.0 功能摘要'
+      })
+
+      setOnline(false)
+      controller.handleNetworkChange(false)
+      await controller.check({ manual: false })
+      expect(fake.calls.check).toBe(1)
+      expect(controller.getSnapshot()).toMatchObject({
+        status: 'downloaded',
+        availableVersion: '0.4.0',
+        releaseNotes: '0.4.0 功能摘要',
+        offline: true
+      })
+
+      setOnline(true)
+      controller.handleNetworkChange(true)
+      await flush()
+      expect(fake.calls.check).toBe(1)
+      expect(fake.calls.download).toBe(1)
+      expect(events).toContainEqual(expect.objectContaining({ type: 'network-restored' }))
+      expect(controller.getSnapshot()).toMatchObject({
+        status: 'downloaded',
+        availableVersion: '0.4.0',
+        releaseNotes: '0.4.0 功能摘要',
+        offline: false
+      })
+    }
+  })
 })

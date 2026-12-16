@@ -451,10 +451,6 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     if (!options.isSupported()) return
     const manual = input.manual
 
-    if (!isOnline() && !manual) {
-      handleOffline(false)
-      return
-    }
     if (!manual && retryKind === 'check' && retryTimerCancel) return
 
     if (!manual && checkedOnce && !options.preferences.getAutoCheckUpdate()) return
