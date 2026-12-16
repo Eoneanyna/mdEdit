@@ -19,7 +19,7 @@
 - `window.ts`：创建主窗口、加载 renderer、挂载关窗保护与外部链接拦截。
 - `menu.ts`：应用菜单；「帮助 → 检查更新…」通过 `menu:check-update` 发给渲染进程。
 - `store.ts`：读写 `userData/settings.json`；默认值集中在 `DEFAULTS`，AI 密钥走 `safeStorage`。
-- `updater/`：阶段一更新器状态机、平台门控、平台适配器、启动延迟检查；阶段二新增单飞定时器 `scheduler.ts` 与 `ipc/update-settings.ts` 偏好/跳过/取消入口。
+- `updater/`：`controller.ts` 更新状态机（检查/下载/取消/重试/安装、失败退避、离线与恢复、元数据校验回退、安装前停 RAG）；`scheduler.ts` 二十四小时单飞定时器；`platform.ts` 平台门控；`adapter.ts` electron-updater 无头适配；`startup.ts` 启动延迟；`errors.ts` 可读错误与元数据异常识别；`maintenance.ts` 缓存清理与本地更新日志；`ipc/update-settings.ts` 与 `ipc/index.ts` 负责偏好/跳过/取消/重试/安装/网络状态 IPC。
 - `update-checker.ts`：现有 GitHub Releases API 检查器，返回 `Result<UpdateCheckResult>`。
 - `app-version.ts`：打包后读 `app.getVersion()`，开发态回退 `package.json`。
 - `ipc/`：按领域注册 IPC；`ipc/guard.ts` 把异常收敛为 `Result`；`ipc/close-guard.ts` 处理未保存关闭确认。
@@ -39,25 +39,28 @@
 - `app/test-hooks.ts`：`--enable-test-hooks` 时挂载 `window.__actions` 等 E2E 钩子。
 - `editor/`：Crepe/ProseMirror 编辑器、纯文本模式、图片粘贴、表格/格式刷。
 - `state/document.ts`、`state/tabs.ts`：文档脏标记基线与标签数据模型。
-- `ui/prompt.ts`、`ui/close-tab-dialog.ts`、`ui/update-dialog.ts`：通用输入/三选一/检查更新对话框。
+- `ui/prompt.ts`、`ui/close-tab-dialog.ts`、`ui/dialog-shell.ts`、`ui/update-dialog.ts`：通用输入/三选一/检查更新对话框；`dialog-shell.ts` 支持 `modal: false` 的非模态 `.update-notice` 提示（不创建遮罩、不捕获 Esc、不抢焦点），`update-dialog.ts` 支持展示元数据回退原因 `notice`。
+- `app/update-flow.ts`：自动更新状态 → 界面映射；首次发现选择、下载进度/完成非模态提示、稍后处理、离线/恢复提示、元数据异常回退手动下载页，并在 `online`/`offline` 事件同步网络状态到主进程。
 - `ai/`：AI 面板、会话、模型配置、发送流程与面板渲染。
 
 ### 共享层（`src/shared`）
 
-- `ipc.ts`：`MenuChannel`、`RendererApi`、文件/阅读进度/AI 类型、`Result<T>`、`TEST_HOOKS_FLAG`。
-- `update.ts`：GitHub Releases 常量、语义版本解析/比较、Release 解析与更新判断。
-- `update-schedule.ts`：集中定义后台更新检查周期，避免周期常量散落。
+- `ipc.ts`：`MenuChannel`、`RendererApi`、文件/阅读进度/AI/自动更新类型、`Result<T>`、`TEST_HOOKS_FLAG`；含自动更新检查/选择/安装/取消/跳过/偏好/网络状态与 `UpdaterEvent` 推送契约。
+- `update.ts`：GitHub Releases 常量、语义版本解析/比较、Release 解析与更新判断、更新元数据校验（缺字段/版本未递增/当前平台无包/格式异常）及 Release 标签版本一致性检查。
+- `update-schedule.ts`：集中定义后台更新检查周期、失败退避序列与上限、更新日志保留条数/字节上限、旧缓存与半成品清理时限、开发态缓存目录名。
 
 ## 可复用项
 
 - 通知与状态：`createStatusBar(...).notify`，勿另造 toast。
-- 对话框外观与行为：`.prompt-mask` / `.prompt` / `.prompt__title` / `.prompt__actions` / `.prompt__btn(--primary)`；`showPrompt`、`showCloseTabDialog`、`showUpdateDialog`。
+- 对话框外观与行为：`.prompt-mask` / `.prompt` / `.prompt__title` / `.prompt__actions` / `.prompt__btn(--primary)`；`showPrompt`、`showCloseTabDialog`、`showUpdateDialog`；非模态更新提示复用 `.prompt` 并套 `.update-notice`，稍后按钮为 `.update-dialog__later`。
 - 设置持久化：`src/main/store.ts` 的 `read/write` 与导出 getter/setter；新增偏好追加到 `Settings` 与 `DEFAULTS`。
 - 主进程结果封装：`src/main/ipc/guard.ts` 的 `guard()` 与 `Result<T>`。
 - 版本处理：`src/shared/update.ts` 的 `parseVersion`、`compareVersions`、`evaluateRelease`。
 - 保存保护：`src/main/ipc/close-guard.ts` 与渲染层 `tab-manager.closeAllForWindow`、`file-actions.save`。
 - RAG 生命周期：`src/main/ai/rag-process.ts` 的 `stopRagProcess()`；退出安装前必须调用。
-- 更新状态机：复用 `updater/controller.ts` 的检查、下载、取消、重试、安装与偏好快照；自动检查固定周期来自 `update-schedule.ts`。
+- 更新状态机：复用 `updater/controller.ts` 的检查、下载、取消、重试、安装与偏好快照；固定周期来自 `update-schedule.ts`；失败退避统一用 `updateRetryDelayMs`，手动检查与主动重试穿透；`getSnapshot()` 暴露 `offline` 与 `paths.cache` / `paths.log`。
+- 更新元数据校验与错误识别：`shared/update.ts` 的 `validateUpdateMetadata`、`isReleaseTagNewerThanVersion`；`updater/errors.ts` 的 `metadataFallbackReason` 与 `readableUpdaterError`。
+- 缓存清理与日志：`updater/maintenance.ts` 的 `resolveUpdaterCacheDir`、`cleanupIncomplete`、`cleanupExpiredCache`、`readUpdateLog`；日志只记录更新事件/错误/清理/时间，不接收文档内容。
 - AI IPC 模式：`src/main/ipc/ai.ts` 的 `event.sender.send` 推送 + `preload.subscribe` 订阅。
 - 自动化：`e2e/helpers.ts` 的 `launchApp`/`makeWorkspace`/`delay`，主进程可用 `app.evaluate` 注入桩。
 
@@ -70,7 +73,7 @@
 
 ## 配置与发布
 
-- `electron-builder.yml`：appId `com.mdedit.app`，Windows NSIS x64、macOS dmg、Linux AppImage + deb，产物目录 `release/`。
+- `electron-builder.yml`：appId `com.mdedit.app`，Windows NSIS x64、macOS dmg、Linux AppImage + deb，产物目录 `release/`；GitHub publish 配置生成 `resources/app-update.yml`（`updaterCacheDirName: mdedit-updater`），`release/latest*.yml` 与 `*.blockmap` 为更新元数据。
 - `.github/workflows/ci.yml`：三平台 `typecheck`、`test:unit`、`build:rag` 与 E2E。
 - `.github/workflows/release.yml`：`v*` tag/手动触发三平台构建（`--publish never`），上传草稿 Release，人工 Publish。
 
