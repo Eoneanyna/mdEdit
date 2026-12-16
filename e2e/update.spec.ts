@@ -1,7 +1,22 @@
-import { expect, test } from '@playwright/test'
+﻿import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { launchApp, type AppHarness } from './helpers'
 
 let harness: AppHarness | undefined
+
+const packageJson = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as {
+  version: string
+}
+const versionParts = packageJson.version.split('.')
+const currentVersion = packageJson.version
+const newerVersion = `${versionParts.slice(0, 2).join('.')}.${Number(versionParts[2]) + 1}`
+const currentRelease = {
+  tag_name: `v${currentVersion}`,
+  html_url: `https://github.com/Eoneanyna/mdEdit/releases/tag/v${currentVersion}`,
+  draft: false,
+  prerelease: false
+}
 
 test.beforeEach(async () => {
   harness = await launchApp()
@@ -55,8 +70,8 @@ test('发现新版本:显示版本号,点「前往下载」打开 Release 页面
   await stubReleaseApi(app, {
     status: 200,
     body: {
-      tag_name: 'v0.2.10',
-      html_url: 'https://github.com/Eoneanyna/mdEdit/releases/tag/v0.2.10',
+      tag_name: `v${newerVersion}`,
+      html_url: `https://github.com/Eoneanyna/mdEdit/releases/tag/v${newerVersion}`,
       draft: false,
       prerelease: false
     }
@@ -76,35 +91,27 @@ test('发现新版本:显示版本号,点「前往下载」打开 Release 页面
   const dialog = win.locator('.update-dialog')
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText('发现新版本')
-  await expect(dialog).toContainText('0.2.10')
-  await expect(dialog).toContainText('0.2.0')
+  await expect(dialog).toContainText(newerVersion)
+  await expect(dialog).toContainText(currentVersion)
 
   await dialog.getByRole('button', { name: '前往下载' }).click()
   await expect(dialog).toBeHidden()
   const opened = await app.evaluate(
     () => (globalThis as unknown as { __openedUrls?: string[] }).__openedUrls ?? []
   )
-  expect(opened).toEqual(['https://github.com/Eoneanyna/mdEdit/releases/tag/v0.2.10'])
+  expect(opened).toEqual([`https://github.com/Eoneanyna/mdEdit/releases/tag/v${newerVersion}`])
   // 编辑不受影响
   expect(await win.evaluate(() => document.querySelector('.ProseMirror') !== null)).toBe(true)
 })
 
 test('已是最新:显示当前版本', async () => {
   const { app, win } = harness!
-  await stubReleaseApi(app, {
-    status: 200,
-    body: {
-      tag_name: 'v0.2.0',
-      html_url: 'https://github.com/Eoneanyna/mdEdit/releases/tag/v0.2.0',
-      draft: false,
-      prerelease: false
-    }
-  })
+  await stubReleaseApi(app, { status: 200, body: currentRelease })
 
   await clickMenu(app, 'menu:check-update')
   const dialog = win.locator('.update-dialog')
   await expect(dialog).toContainText('已是最新版本')
-  await expect(dialog).toContainText('0.2.0')
+  await expect(dialog).toContainText(currentVersion)
   await dialog.getByRole('button', { name: '确定' }).click()
   await expect(dialog).toBeHidden()
 })
@@ -126,15 +133,7 @@ test('GitHub 不可达或限流:优雅失败、可重试,不影响编辑', async
   await expect(dialog).toContainText('过于频繁')
 
   // 再重试一次恢复到最新版本,证明重试链路通
-  await stubReleaseApi(app, {
-    status: 200,
-    body: {
-      tag_name: 'v0.2.0',
-      html_url: 'https://github.com/Eoneanyna/mdEdit/releases/tag/v0.2.0',
-      draft: false,
-      prerelease: false
-    }
-  })
+  await stubReleaseApi(app, { status: 200, body: currentRelease })
   await dialog.getByRole('button', { name: '重试' }).click()
   await expect(dialog).toContainText('已是最新版本')
   await dialog.getByRole('button', { name: '确定' }).click()
