@@ -221,6 +221,17 @@ async function bootstrap(): Promise<void> {
     notify(enabled ? '已开启自动保存' : '已关闭自动保存')
   })
 
+  let updatePreferences = {
+    autoCheck: false,
+    autoDownload: false,
+    installOnQuit: false,
+    skippedVersion: null as string | null
+  }
+  window.api.onAutoUpdateEvent((event) => {
+    if (event.type === 'preferences-changed') updatePreferences = event.preferences
+    else if ('preferences' in event) updatePreferences = event.preferences
+  })
+
   /** 检查更新:自动更新平台走主进程链路,其余保持 GitHub Releases 下载页回退 */
   const autoUpdateSupported = await window.api.isAutoUpdateSupported()
   const updateFlow = createUpdateFlow({
@@ -255,7 +266,15 @@ async function bootstrap(): Promise<void> {
     toggleOutline: () => setTab(activeTab === 'outline' ? 'files' : 'outline'),
     toggleAi: () => ai.toggle(),
     openFind: () => searchBar.open(),
-    checkUpdates: () => checkForUpdates()
+    checkUpdates: () => checkForUpdates(),
+    setAutoCheckUpdate: (enabled) => void window.api.setAutoCheckUpdate(enabled),
+    setAutoDownloadUpdate: (enabled) =>
+      void window.api.chooseAutoUpdate(enabled ? 'enable' : 'later'),
+    setAutoInstallOnQuit: (enabled) => void window.api.setAutoInstallOnQuit(enabled),
+    skipUpdateVersion: () => void window.api.skipUpdateVersion(),
+    get preferences() {
+      return updatePreferences
+    }
   })
 
   // 标签快捷键:Ctrl+Tab 下一个,Ctrl+Shift+Tab 上一个

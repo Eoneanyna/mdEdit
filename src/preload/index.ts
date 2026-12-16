@@ -187,6 +187,18 @@ const api: RendererApi = {
   installUpdateOnQuit: (): Promise<Result<null>> =>
     ipcRenderer.invoke('update:auto-install-on-quit'),
 
+  cancelUpdateDownload: (): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-cancel-download'),
+
+  skipUpdateVersion: (): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-skip-version'),
+
+  setAutoCheckUpdate: (enabled: boolean): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-set-check', enabled),
+
+  setAutoInstallOnQuit: (enabled: boolean): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-set-install-quit', enabled),
+
   getAutoUpdateState: (): Promise<AutoUpdateSnapshot> =>
     ipcRenderer.invoke('update:auto-state'),
 

@@ -3,7 +3,8 @@ import type {
   Result,
   UpdateCheckResult,
   UpdaterChoice,
-  UpdaterEvent
+  UpdaterEvent,
+  UpdaterPreferencesSnapshot
 } from '@shared/ipc'
 import { createPromptDialogShell, setDialogButtons, type PromptDialogShell } from '../ui/dialog-shell'
 import { showUpdateDialog } from '../ui/update-dialog'
@@ -20,6 +21,13 @@ export interface UpdateFlowOptions {
 export interface UpdateFlow {
   checkForUpdates: () => void
   dispose: () => void
+}
+
+function preferencesText(preferences: UpdaterPreferencesSnapshot): string {
+  if (preferences.autoDownload) return `正在下载更新…`
+  if (preferences.installOnQuit) return `更新已下载,将在退出时安装`
+  if (preferences.skippedVersion) return `已跳过版本 ${preferences.skippedVersion}`
+  return `发现可用更新`
 }
 
 export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
@@ -70,14 +78,29 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     ])
   }
 
-  function setNoticeBody(shell: PromptDialogShell, lineText: string, hintText: string): void {
+  function setNoticeBody(
+    shell: PromptDialogShell,
+    lineText: string,
+    hintText: string,
+    notes: string | null = null
+  ): void {
     shell.body.replaceChildren()
     const line = document.createElement('div')
     line.textContent = lineText
-    const hint = document.createElement('div')
-    hint.className = 'update-dialog__hint'
-    hint.textContent = hintText
-    shell.body.append(line, hint)
+    shell.body.appendChild(line)
+    if (notes) {
+      const notesElement = document.createElement('div')
+      notesElement.className = 'update-dialog__notes'
+      notesElement.textContent = notes
+      notesElement.setAttribute('tabindex', '0')
+      shell.body.appendChild(notesElement)
+    }
+    if (hintText) {
+      const hint = document.createElement('div')
+      hint.className = 'update-dialog__hint'
+      hint.textContent = hintText
+      shell.body.appendChild(hint)
+    }
   }
 
   async function choose(choice: UpdaterChoice, message?: string): Promise<void> {
@@ -128,7 +151,8 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     setNoticeBody(
       shell,
       `最新版本 ${event.latestVersion}(当前 ${event.currentVersion})`,
-      '自动更新当前关闭。开启后,后续新版本会在后台下载。'
+      '自动更新当前关闭。开启后,后续新版本会在后台下载。',
+      event.releaseNotes
     )
 
     const pick = (choice: UpdaterChoice, message?: string): void => {
@@ -136,6 +160,14 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
       void choose(choice, message)
     }
     setDialogButtons(shell.actions, [
+      {
+        label: '跳过此版本',
+        onClick: () => {
+          clearShell(shell)
+          syncStatus(`已跳过版本 ${event.latestVersion}`)
+            window.api.skipUpdateVersion()
+        }
+      },
       { label: '暂不更新', onClick: () => pick('later') },
       { label: '仅本次下载', onClick: () => pick('once', '正在下载更新…') },
       {
@@ -146,7 +178,10 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     ])
   }
 
-  function showDownloaded(version: string): void {
+  function showDownloaded(
+    version: string,
+    preferences: UpdaterPreferencesSnapshot
+  ): void {
     const shell = openShell({ title: '更新已下载', note: UPDATE_NOTE })
     setNoticeBody(
       shell,
@@ -157,6 +192,18 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
       { label: '退出时安装', onClick: () => void installOnQuit(shell) },
       { label: '立即重启安装', primary: true, onClick: () => void installNow(shell) }
     ])
+  }
+
+  function showDownloadProgress(percent: number): void {
+    const shell = openShell({ title: '正在下载更新', note: UPDATE_NOTE })
+    setNoticeBody(shell, `下载进度 ${Math.round(percent)}%`, '可以取消下载,取消后不会安装。')
+    setDialogButtons(shell.actions, [
+      { label: '取消下载', onClick: () => void window.api.cancelUpdateDownload() }
+    ])
+  }
+
+  function syncStatus(message: string): void {
+    options.notify(message)
   }
 
   function showErrorWithRetry(
@@ -175,11 +222,13 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
   function handleEvent(event: UpdaterEvent): void {
     switch (event.type) {
       case 'checking':
+        syncStatus(event.manual ? '正在检查更新…' : '自动检查更新中…')
         if (!event.manual) return
         closeAuto()
         openShell({ title: '检查更新', note: UPDATE_NOTE }).body.textContent = '正在检查更新…'
         return
       case 'up-to-date':
+        syncStatus('当前已是最新版本')
         if (!event.manual) return
         showMessage(
           '已是最新版本',
@@ -187,6 +236,7 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
         )
         return
       case 'check-failed':
+        syncStatus(`检查更新失败:${event.error}`)
         if (!event.manual) return
         showErrorWithRetry('检查更新失败', event.error, (shell) => {
           clearShell(shell)
@@ -194,13 +244,14 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
         })
         return
       case 'available':
-        if (event.autoUpdate) {
+        if (event.preferences.autoDownload) {
           if (!event.manual) return
           const shell = openShell({ title: '发现新版本', note: UPDATE_NOTE })
           setNoticeBody(
             shell,
-            `最新版本 ${event.latestVersion}(当前 ${event.currentVersion})`,
-            '已开启自动更新,正在后台下载,完成后会提示安装。'
+              `最新版本 ${event.latestVersion}(当前 ${event.currentVersion})`,
+              '已开启自动更新,正在后台下载,完成后会提示安装。',
+              event.releaseNotes
           )
           setDialogButtons(shell.actions, [
             { label: '关闭', primary: true, onClick: () => clearShell(shell) }
@@ -209,20 +260,34 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
         }
         showFirstAvailable(event)
         return
+      case 'download-progress':
+        syncStatus(`正在下载更新 ${Math.round(event.percent)}%`)
+        showDownloadProgress(event.percent)
+        return
       case 'downloaded':
-        showDownloaded(event.version)
+        syncStatus('更新已下载')
+        showDownloaded(event.version, event.preferences)
+        return
+      case 'download-canceled':
+        syncStatus('已取消更新下载')
+        closeAuto()
         return
       case 'download-failed':
+        syncStatus(`下载更新失败:${event.error}`)
         showErrorWithRetry('下载更新失败', event.error, (shell) => void retryDownload(shell))
         return
       case 'install-failed':
         showErrorWithRetry('安装更新失败', event.error, (shell) => void installNow(shell))
         return
       case 'install-canceled':
-        options.notify('已取消安装更新')
+        syncStatus('已取消安装更新')
         return
       case 'installing':
         closeAuto()
+        syncStatus('正在安装更新…')
+        return
+      case 'preferences-changed':
+        syncStatus(preferencesText(event.preferences))
         return
     }
   }
@@ -248,10 +313,14 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
       .getAutoUpdateState()
       .then((snapshot: AutoUpdateSnapshot) => {
         if (snapshot.status === 'downloaded' && snapshot.availableVersion) {
-          handleEvent({ type: 'downloaded', version: snapshot.availableVersion })
+          handleEvent({
+            type: 'downloaded',
+            version: snapshot.availableVersion,
+            preferences: snapshot.preferences
+          })
         } else if (
           snapshot.status === 'available' &&
-          !snapshot.autoUpdate &&
+          !snapshot.preferences.autoDownload &&
           snapshot.availableVersion
         ) {
           handleEvent({
@@ -259,7 +328,8 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
             manual: false,
             currentVersion: snapshot.currentVersion,
             latestVersion: snapshot.availableVersion,
-            autoUpdate: false
+            releaseNotes: snapshot.releaseNotes,
+            preferences: snapshot.preferences
           })
         }
       })

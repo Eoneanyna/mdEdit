@@ -157,6 +157,18 @@
   color: var(--fg-muted);
 }
 
+.update-dialog__notes {
+  max-height: 180px;
+  overflow: auto;
+  margin-top: 8px;
+  padding: 8px;
+  white-space: pre-wrap;
+  color: var(--fg);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
 .update-dialog__note {
   margin-top: 8px;
   font-size: 11px;

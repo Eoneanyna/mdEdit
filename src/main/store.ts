@@ -16,8 +16,14 @@ interface Settings {
   fileFilter: FileKind[] | null
   /** 鏄惁鍦ㄥ仠姝㈣緭鍏ュ悗鑷姩淇濆瓨 */
   autoSave: boolean
+  /** 是否在启动和后台定期自动检查更新(默认关闭,不影响手动检查) */
+  autoCheckUpdate: boolean
   /** 是否在发现新版本后自动下载(默认关闭,首次提示时用户可开启) */
   autoUpdate: boolean
+  /** 已下载更新后,是否默认安排退出时安装 */
+  autoInstallOnQuit: boolean
+  /** 用户明确跳过的当前版本,后台自动检查不再提示 */
+  skippedUpdateVersion: string | null
   /** 每个文件上次的阅读进度,键为文件绝对路径 */
   readingProgress: Record<string, ReadingProgress>
 }
@@ -28,7 +34,10 @@ const DEFAULTS: Settings = {
   externalApps: {},
   fileFilter: null,
   autoSave: true,
+  autoCheckUpdate: false,
   autoUpdate: false,
+  autoInstallOnQuit: false,
+  skippedUpdateVersion: null,
   readingProgress: {}
 }
 
@@ -97,6 +106,31 @@ export function getAutoUpdate(): boolean {
 
 export function setAutoUpdate(enabled: boolean): void {
   write({ ...read(), autoUpdate: enabled === true })
+}
+
+export function getAutoCheckUpdate(): boolean {
+  return read().autoCheckUpdate === true
+}
+
+export function setAutoCheckUpdate(enabled: boolean): void {
+  write({ ...read(), autoCheckUpdate: enabled === true })
+}
+
+export function getAutoInstallOnQuit(): boolean {
+  return read().autoInstallOnQuit === true
+}
+
+export function setAutoInstallOnQuit(enabled: boolean): void {
+  write({ ...read(), autoInstallOnQuit: enabled === true })
+}
+
+export function getSkippedUpdateVersion(): string | null {
+  const version = read().skippedUpdateVersion
+  return typeof version === 'string' && version.trim() ? version.trim() : null
+}
+
+export function setSkippedUpdateVersion(version: string | null): void {
+  write({ ...read(), skippedUpdateVersion: version })
 }
 
 export function getFileFilter(): FileKind[] | null {

@@ -1,6 +1,13 @@
 import type { AutoUpdateSnapshot, UpdateCheckResult, UpdaterChoice, UpdaterEvent } from './update'
+import type { UpdaterPreferencesSnapshot } from './update'
 
-export type { AutoUpdateSnapshot, UpdateCheckResult, UpdaterChoice, UpdaterEvent }
+export type {
+  AutoUpdateSnapshot,
+  UpdateCheckResult,
+  UpdaterChoice,
+  UpdaterEvent,
+  UpdaterPreferencesSnapshot
+}
 
 /**
  * 主进程与渲染进程共享的 IPC 契约。
@@ -22,6 +29,10 @@ export type MenuChannel =
   | 'menu:toggle-outline'
   | 'menu:ai-toggle'
   | 'menu:check-update'
+  | 'menu:update-auto-check'
+  | 'menu:update-auto-download'
+  | 'menu:update-install-on-quit'
+  | 'menu:update-skip-version'
 
 /** 目标平台,仅覆盖本项目支持的三个系统 */
 export type Platform = 'win32' | 'darwin' | 'linux'
@@ -270,6 +281,10 @@ export interface RendererApi {
   installUpdateNow: () => Promise<Result<'installing' | 'canceled'>>
   /** 安排在退出应用时安装已下载的更新 */
   installUpdateOnQuit: () => Promise<Result<null>>
+  cancelUpdateDownload: () => Promise<Result<null>>
+  skipUpdateVersion: () => Promise<Result<null>>
+  setAutoCheckUpdate: (enabled: boolean) => Promise<Result<null>>
+  setAutoInstallOnQuit: (enabled: boolean) => Promise<Result<null>>
   /** 读取主进程当前自动更新状态 */
   getAutoUpdateState: () => Promise<AutoUpdateSnapshot>
   /** 订阅主进程推送的自动更新事件 */

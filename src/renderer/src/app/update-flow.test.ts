@@ -11,13 +11,20 @@ import { createUpdateFlow, type UpdateFlow } from './update-flow'
 
 type EventHandler = (event: UpdaterEvent) => void
 
+const preferences = {
+  autoCheck: false,
+  autoDownload: false,
+  installOnQuit: false,
+  skippedVersion: null
+}
+
 const idleSnapshot: AutoUpdateSnapshot = {
   status: 'idle',
   currentVersion: '0.3.1',
   availableVersion: null,
   error: null,
-  autoUpdate: false,
-  installOnQuit: false
+  releaseNotes: null,
+  preferences,
 }
 
 let activeFlow: UpdateFlow | null = null
@@ -32,6 +39,8 @@ function setupFlow(
   retry: ReturnType<typeof vi.fn>
   installNow: ReturnType<typeof vi.fn>
   installOnQuit: ReturnType<typeof vi.fn>
+  cancelDownload: ReturnType<typeof vi.fn>
+  skipVersion: ReturnType<typeof vi.fn>
   legacy: ReturnType<typeof vi.fn>
   notifications: string[]
 } {
@@ -54,6 +63,8 @@ function setupFlow(
     value: 'installing'
   }))
   const installOnQuit = vi.fn(async (): Promise<Result<null>> => ({ ok: true, value: null }))
+  const cancelDownload = vi.fn(async (): Promise<Result<null>> => ({ ok: true, value: null }))
+  const skipVersion = vi.fn(async (): Promise<Result<null>> => ({ ok: true, value: null }))
   const legacy = vi.fn(async (): Promise<Result<UpdateCheckResult>> => ({
     ok: true,
     value: { status: 'up-to-date', currentVersion: '0.3.1', latestVersion: '0.3.1' }
@@ -73,6 +84,8 @@ function setupFlow(
     retryUpdateDownload: retry,
     installUpdateNow: installNow,
     installUpdateOnQuit: installOnQuit,
+    cancelUpdateDownload: cancelDownload,
+    skipUpdateVersion: skipVersion,
     checkUpdate: legacy,
     openExternal
   } as unknown as RendererApi
@@ -96,6 +109,8 @@ function setupFlow(
     retry,
     installNow,
     installOnQuit,
+    cancelDownload,
+    skipVersion,
     legacy,
     notifications
   }
@@ -142,12 +157,14 @@ describe('自动更新交互流程', () => {
       manual: false,
       currentVersion: '0.3.1',
       latestVersion: '0.4.0',
-      autoUpdate: false
+      releaseNotes: null,
+      preferences
     })
     expect(dialog()).not.toBeNull()
     expect(text()).toContain('0.4.0')
     expect(text()).toContain('0.3.1')
     expect(buttons().map((button) => button.textContent)).toEqual([
+      '跳过此版本',
       '暂不更新',
       '仅本次下载',
       '开启自动更新并下载'
@@ -162,7 +179,8 @@ describe('自动更新交互流程', () => {
       manual: false,
       currentVersion: '0.3.1',
       latestVersion: '0.4.0',
-      autoUpdate: false
+      releaseNotes: null,
+      preferences
     })
     clickButton('开启自动更新并下载')
     await vi.waitFor(() => expect(choices).toEqual(['enable']))
@@ -176,7 +194,8 @@ describe('自动更新交互流程', () => {
       manual: false,
       currentVersion: '0.3.1',
       latestVersion: '0.4.0',
-      autoUpdate: false
+      releaseNotes: null,
+      preferences
     })
     clickButton('仅本次下载')
     await vi.waitFor(() => expect(choices).toEqual(['once']))
@@ -189,7 +208,8 @@ describe('自动更新交互流程', () => {
       manual: false,
       currentVersion: '0.3.1',
       latestVersion: '0.4.0',
-      autoUpdate: false
+      releaseNotes: null,
+      preferences
     })
     clickButton('暂不更新')
     await vi.waitFor(() => expect(first.choices).toEqual(['later']))
@@ -200,7 +220,8 @@ describe('自动更新交互流程', () => {
       manual: false,
       currentVersion: '0.3.1',
       latestVersion: '0.4.0',
-      autoUpdate: false
+      releaseNotes: null,
+      preferences
     })
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await vi.waitFor(() => expect(second.choices).toEqual(['later']))
@@ -213,7 +234,8 @@ describe('自动更新交互流程', () => {
       manual: false,
       currentVersion: '0.3.1',
       latestVersion: '0.4.0',
-      autoUpdate: true
+      releaseNotes: null,
+      preferences: { ...preferences, autoDownload: true }
     })
     expect(dialog()).toBeNull()
     expect(choices).toEqual([])
@@ -224,7 +246,8 @@ describe('自动更新交互流程', () => {
     emit({
       type: 'download-failed',
       version: '0.4.0',
-      error: '更新包校验失败,请重试'
+      error: '更新包校验失败,请重试',
+      preferences
     })
     expect(text()).toContain('下载更新失败')
     expect(text()).toContain('更新包校验失败,请重试')
@@ -235,7 +258,7 @@ describe('自动更新交互流程', () => {
 
   it('下载完成提供立即重启安装与退出时安装', async () => {
     const { emit, installNow, installOnQuit, notifications } = setupFlow()
-    emit({ type: 'downloaded', version: '0.4.0' })
+    emit({ type: 'downloaded', version: '0.4.0', preferences })
     expect(text()).toContain('0.4.0')
     expect(buttons().map((button) => button.textContent)).toEqual([
       '退出时安装',
@@ -245,7 +268,7 @@ describe('自动更新交互流程', () => {
     await vi.waitFor(() => expect(installNow).toHaveBeenCalledTimes(1))
     expect(dialog()).toBeNull()
 
-    emit({ type: 'downloaded', version: '0.4.0' })
+    emit({ type: 'downloaded', version: '0.4.0', preferences })
     clickButton('退出时安装')
     await vi.waitFor(() => expect(installOnQuit).toHaveBeenCalledTimes(1))
     await vi.waitFor(() => expect(notifications).toContain('将在退出应用时安装更新'))
@@ -257,7 +280,13 @@ describe('自动更新交互流程', () => {
     await vi.waitFor(() => expect(checkAuto).toEqual([true]))
     emit({ type: 'checking', manual: true })
     expect(text()).toContain('正在检查更新')
-    emit({ type: 'up-to-date', manual: true, currentVersion: '0.3.1', latestVersion: '0.3.1' })
+    emit({
+      type: 'up-to-date',
+      manual: true,
+      currentVersion: '0.3.1',
+      latestVersion: '0.3.1',
+      preferences
+    })
     expect(text()).toContain('已是最新版本')
     expect(text()).toContain('0.3.1')
     clickButton('确定')
@@ -266,7 +295,12 @@ describe('自动更新交互流程', () => {
 
   it('手动检查失败可重试', async () => {
     const { emit, checkAuto } = setupFlow()
-    emit({ type: 'check-failed', manual: true, error: '无法连接更新服务,请检查网络后重试' })
+    emit({
+      type: 'check-failed',
+      manual: true,
+      error: '无法连接更新服务,请检查网络后重试',
+      preferences
+    })
     expect(text()).toContain('检查更新失败')
     expect(text()).toContain('无法连接更新服务')
     clickButton('重试')
@@ -275,9 +309,10 @@ describe('自动更新交互流程', () => {
 
   it('取消安装提示不打断编辑,安装失败给出错误', () => {
     const { emit, notifications } = setupFlow()
-    emit({ type: 'install-canceled' })
+    emit({ type: 'install-canceled', preferences })
     expect(notifications).toContain('已取消安装更新')
-    emit({ type: 'install-failed', error: '安装更新失败,请稍后重试' })
+    emit({ type: 'install-failed', error: '安装更新失败,请稍后重试',
+      preferences })
     expect(text()).toContain('安装更新失败')
     expect(text()).toContain('安装更新失败,请稍后重试')
     expect(buttons().map((button) => button.textContent)).toEqual(['重试', '关闭'])
@@ -299,5 +334,43 @@ describe('自动更新交互流程', () => {
     })
     await vi.waitFor(() => expect(text()).toContain('发现新版本'))
     expect(text()).toContain('0.4.0')
+  })
+
+  it('下载进度展示百分比并支持取消,取消后不进入安装', async () => {
+    const { emit, cancelDownload, notifications } = setupFlow()
+    emit({
+      type: 'available',
+      manual: false,
+      currentVersion: '0.3.1',
+      latestVersion: '0.4.0',
+      releaseNotes: null,
+      preferences: { ...preferences, autoDownload: true }
+    })
+    emit({ type: 'download-progress', version: '0.4.0', percent: 42.4 })
+    expect(text()).toContain('下载进度 42%')
+    clickButton('取消下载')
+    await vi.waitFor(() => expect(cancelDownload).toHaveBeenCalledTimes(1))
+    emit({ type: 'download-canceled', preferences })
+    expect(notifications).toContain('已取消更新下载')
+    expect(dialog()).toBeNull()
+  })
+
+  it('发布说明保持纯文本,跳过版本关闭对话框并同步状态', async () => {
+    const { emit, skipVersion, notifications } = setupFlow()
+    emit({
+      type: 'available',
+      manual: false,
+      currentVersion: '0.3.1',
+      latestVersion: '0.4.0',
+      releaseNotes: '<img src=x onerror=alert(1)> 修复记录',
+      preferences
+    })
+    const notes = dialog()?.querySelector('.update-dialog__notes')
+    expect(notes?.textContent).toContain('<img src=x onerror=alert(1)> 修复记录')
+    expect(notes?.innerHTML).not.toContain('<img')
+    clickButton('跳过此版本')
+    await vi.waitFor(() => expect(skipVersion).toHaveBeenCalledTimes(1))
+    expect(notifications).toContain('已跳过版本 0.4.0')
+    expect(dialog()).toBeNull()
   })
 })

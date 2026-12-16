@@ -11,6 +11,7 @@ import { registerWorkspaceIpc } from './workspace'
 import { takePendingFile } from '../pending-file'
 import * as store from '../store'
 import { registerAiIpc } from './ai'
+import { registerUpdateSettingsIpc } from './update-settings'
 import { checkForUpdates } from '../update-checker'
 import { appVersion } from '../app-version'
 import { getUpdaterController } from '../updater/runtime'
@@ -95,6 +96,7 @@ export function registerIpc(): void {
   registerExternalIpc()
   registerFsOpsIpc()
   registerImageIpc()
+  registerUpdateSettingsIpc()
   registerWindowIpc()
   registerAiIpc()
 }
