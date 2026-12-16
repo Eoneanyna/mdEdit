@@ -14,6 +14,7 @@ export interface ReleaseInfo {
   tagName: string
   releaseUrl: string
   publishedAt?: string
+  notes?: string
 }
 
 export type UpdateCheckResult =
@@ -141,28 +142,77 @@ export type UpdaterStatus =
   | 'error'
   | 'installing'
 
+export interface UpdaterPreferencesSnapshot {
+  autoCheck: boolean
+  autoDownload: boolean
+  installOnQuit: boolean
+  skippedVersion: string | null
+}
+
 export interface AutoUpdateSnapshot {
   status: UpdaterStatus
   currentVersion: string
   availableVersion: string | null
+  releaseNotes: string | null
   error: string | null
-  autoUpdate: boolean
-  installOnQuit: boolean
+  preferences: UpdaterPreferencesSnapshot
 }
 
 export type UpdaterEvent =
   | { type: 'checking'; manual: boolean }
-  | { type: 'up-to-date'; manual: boolean; currentVersion: string; latestVersion: string }
-  | { type: 'check-failed'; manual: boolean; error: string }
+  | {
+      type: 'up-to-date'
+      manual: boolean
+      currentVersion: string
+      latestVersion: string
+      preferences: UpdaterPreferencesSnapshot
+    }
+  | {
+      type: 'check-failed'
+      manual: boolean
+      error: string
+      preferences: UpdaterPreferencesSnapshot
+    }
   | {
       type: 'available'
       manual: boolean
       currentVersion: string
       latestVersion: string
-      autoUpdate: boolean
+      releaseNotes: string | null
+      preferences: UpdaterPreferencesSnapshot
     }
-  | { type: 'downloaded'; version: string }
-  | { type: 'download-failed'; version: string | null; error: string }
-  | { type: 'installing' }
-  | { type: 'install-canceled' }
-  | { type: 'install-failed'; error: string }
+  | { type: 'downloaded'; version: string; preferences: UpdaterPreferencesSnapshot }
+  | { type: 'download-progress'; version: string | null; percent: number }
+  | {
+      type: 'download-failed'
+      version: string | null
+      error: string
+      preferences: UpdaterPreferencesSnapshot
+    }
+  | { type: 'download-canceled'; preferences: UpdaterPreferencesSnapshot }
+  | { type: 'preferences-changed'; preferences: UpdaterPreferencesSnapshot }
+  | { type: 'installing'; preferences: UpdaterPreferencesSnapshot }
+  | { type: 'install-canceled'; preferences: UpdaterPreferencesSnapshot }
+  | { type: 'install-failed'; error: string; preferences: UpdaterPreferencesSnapshot }
+
+/** 提取发布说明,只保留纯文本;渲染层必须用 textContent 展示。 */
+export function extractReleaseNotes(source: unknown): string | null {
+  if (typeof source === 'string') return source.trim() || null
+  if (Array.isArray(source)) {
+    const notes = source
+      .filter((item): item is string =>
+        typeof item === 'string' ? Boolean(item.trim()) : extractReleaseNotes(item) !== null
+      )
+      .map((item) => (typeof item === 'string' ? item.trim() : extractReleaseNotes(item) ?? ''))
+      .filter(Boolean)
+    return notes.length ? notes.join('\n\n') : null
+  }
+  if (!source || typeof source !== 'object') return null
+  const payload = source as Record<string, unknown>
+  for (const key of ['body', 'note', 'markdown']) {
+    if (typeof payload[key] === 'string' && payload[key].trim()) {
+      return payload[key].trim()
+    }
+  }
+  return null
+}

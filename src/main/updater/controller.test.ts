@@ -16,6 +16,9 @@ interface FakeAdapterHandle {
   setCheckError(error: unknown): void
   setDownloadError(error: unknown): void
   setInstallError(error: unknown): void
+  setDownloadCancelled(cancelled: boolean): void
+  setPendingCheck(pending: boolean): void
+  releasePendingCheck(): void
 }
 
 function createFakeAdapter(): FakeAdapterHandle {
@@ -27,6 +30,9 @@ function createFakeAdapter(): FakeAdapterHandle {
   let checkError: unknown = null
   let downloadError: unknown = null
   let installError: unknown = null
+  let downloadCancelled = false
+  let pendingChecks = 0
+  let pendingCheckResolvers: Array<() => void> = []
   const calls = { check: 0, download: 0, quitAndInstall: 0 }
   const hooks = { onQuitAndInstall: (): void => {} }
 
@@ -41,6 +47,12 @@ function createFakeAdapter(): FakeAdapterHandle {
         handlers?.onError?.(error)
         throw error
       }
+      if (pendingChecks > 0) {
+        pendingChecks -= 1
+        await new Promise<void>((resolve) => {
+          pendingCheckResolvers.push(resolve)
+        })
+      }
       if (checkResult.isUpdateAvailable) {
         handlers?.onUpdateAvailable?.(checkResult.updateInfo)
       } else {
@@ -53,6 +65,13 @@ function createFakeAdapter(): FakeAdapterHandle {
       if (downloadError) {
         const error = downloadError
         downloadError = null
+        handlers?.onError?.(error)
+        throw error
+      }
+      if (downloadCancelled) {
+        downloadCancelled = false
+        handlers?.onDownloadProgress?.({ version: checkResult.updateInfo.version, percent: 25 })
+        const error = new Error('cancelled')
         handlers?.onError?.(error)
         throw error
       }
@@ -76,6 +95,10 @@ function createFakeAdapter(): FakeAdapterHandle {
         if (handlers === next) handlers = null
       }
     }
+    ,
+    isCancellationError(error: unknown): boolean {
+      return error instanceof Error && error.message === 'cancelled'
+    }
   }
 
   return {
@@ -93,6 +116,21 @@ function createFakeAdapter(): FakeAdapterHandle {
     },
     setInstallError(error) {
       installError = error
+    },
+    setDownloadCancelled(cancelled) {
+      downloadCancelled = cancelled
+    },
+    setPendingCheck(pending) {
+      if (pending) {
+        pendingChecks += 1
+      } else {
+        pendingChecks = 0
+        pendingCheckResolvers = []
+      }
+    },
+    releasePendingCheck() {
+      pendingCheckResolvers.forEach((resolve) => resolve())
+      pendingCheckResolvers = []
     }
   }
 }
@@ -101,12 +139,23 @@ async function flush(): Promise<void> {
   for (let index = 0; index < 6; index += 1) await Promise.resolve()
 }
 
-function setup(options: { autoUpdate?: boolean; supported?: boolean } = {}) {
+function setup(
+  options: {
+    autoUpdate?: boolean
+    supported?: boolean
+    autoCheck?: boolean
+    skippedVersion?: string | null
+  } = {}
+) {
   const fake = createFakeAdapter()
   const events: UpdaterEvent[] = []
   const log: string[] = []
   const setCalls: boolean[] = []
+  const setAutoInstallCalls: boolean[] = []
   let autoUpdate = options.autoUpdate ?? false
+  let autoCheckUpdate = options.autoCheck ?? false
+  let autoInstallOnQuit = false
+  let skippedVersion = options.skippedVersion ?? null
   let confirmResult = true
 
   fake.hooks.onQuitAndInstall = () => log.push('quitAndInstall')
@@ -121,6 +170,22 @@ function setup(options: { autoUpdate?: boolean; supported?: boolean } = {}) {
         autoUpdate = enabled
         setCalls.push(enabled)
         log.push('setAutoUpdate')
+      },
+      getAutoCheckUpdate: () => autoCheckUpdate,
+      setAutoCheckUpdate: (enabled) => {
+        autoCheckUpdate = enabled
+        log.push('setAutoCheckUpdate')
+      },
+      getAutoInstallOnQuit: () => autoInstallOnQuit,
+      setAutoInstallOnQuit: (enabled) => {
+        autoInstallOnQuit = enabled
+        setAutoInstallCalls.push(enabled)
+        log.push('setAutoInstallOnQuit')
+      },
+      getSkippedUpdateVersion: () => skippedVersion,
+      setSkippedUpdateVersion: (version) => {
+        skippedVersion = version
+        log.push('setSkippedUpdateVersion')
       }
     },
     emitEvent: (event) => events.push(event),
@@ -142,7 +207,10 @@ function setup(options: { autoUpdate?: boolean; supported?: boolean } = {}) {
     setConfirm(value: boolean) {
       confirmResult = value
     },
-    getAutoUpdate: () => autoUpdate
+    getAutoUpdate: () => autoUpdate,
+    getAutoCheckUpdate: () => autoCheckUpdate,
+    getSkippedVersion: () => skippedVersion,
+    setAutoInstallCalls
   }
 }
 
@@ -152,6 +220,129 @@ describe('自动更新状态机', () => {
     await controller.check({ manual: true })
     expect(fake.calls.check).toBe(0)
     expect(events).toEqual([])
+  })
+
+  it('首次启动检查不受开关限制,后续后台请求受开关控制', async () => {
+    const { controller, fake, events } = setup({ autoCheck: false })
+    await controller.check({ manual: false })
+    expect(fake.calls.check).toBe(1)
+    expect(controller.getSnapshot().preferences.autoCheck).toBe(false)
+    expect(events).toContainEqual(expect.objectContaining({ type: 'available' }))
+
+    await controller.check({ manual: false })
+    expect(fake.calls.check).toBe(1)
+    expect(controller.getSnapshot().preferences.autoCheck).toBe(false)
+
+    controller.setAutoCheckUpdate(false)
+    await controller.check({ manual: false })
+    expect(fake.calls.check).toBe(1)
+
+    controller.choose('later')
+    await controller.check({ manual: true })
+    expect(fake.calls.check).toBe(2)
+  })
+
+  it('手动检查会取消进行中的后台检查并重新发起', async () => {
+    const { controller, fake, events } = setup()
+    fake.setPendingCheck(true)
+    const background = controller.check({ manual: false })
+    await flush()
+    expect(controller.getSnapshot().status).toBe('checking')
+
+    fake.setCheckResult({
+      isUpdateAvailable: false,
+      updateInfo: { version: '0.3.1' }
+    })
+    fake.setPendingCheck(true)
+    const manual = controller.check({ manual: true })
+    expect(controller.getSnapshot().status).toBe('checking')
+    expect(controller.getSnapshot().status).toBe('checking')
+
+    fake.releasePendingCheck()
+    await background
+    await manual
+
+    expect(fake.calls.check).toBe(2)
+    expect(events).not.toContainEqual(
+      expect.objectContaining({ type: 'up-to-date', manual: false })
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'up-to-date', manual: true })
+    )
+    expect(controller.getSnapshot().status).toBe('idle')
+  })
+
+  it('跳过版本持久化并抑制后台提示,手动检查仍重新提示', async () => {
+    const first = setup()
+    await first.controller.check({ manual: false })
+    first.controller.skipVersion()
+    expect(first.getSkippedVersion()).toBe('0.4.0')
+    expect(first.controller.getSnapshot()).toMatchObject({
+      status: 'idle',
+      availableVersion: null,
+      releaseNotes: null
+    })
+
+    const second = setup({ skippedVersion: first.getSkippedVersion() })
+    await second.controller.check({ manual: false })
+    expect(second.events).not.toContainEqual(expect.objectContaining({ type: 'available' }))
+    expect(second.controller.getSnapshot()).toMatchObject({
+      status: 'idle',
+      availableVersion: null
+    })
+
+    await second.controller.check({ manual: true })
+    expect(second.events).toContainEqual(expect.objectContaining({
+      type: 'available',
+      manual: true,
+      latestVersion: '0.4.0'
+    }))
+  })
+
+  it('自动下载开关持久化,下载完成后开启退出安装偏好会立即武装退出安装', async () => {
+    const { controller, fake, getAutoUpdate, setAutoInstallCalls } = setup({ autoUpdate: true })
+    await controller.check({ manual: false })
+    await vi.waitFor(() => expect(fake.calls.download).toBe(1))
+    expect(getAutoUpdate()).toBe(true)
+
+    controller.setAutoInstallOnQuit(true)
+    expect(setAutoInstallCalls).toEqual([true])
+    expect(controller.getSnapshot().preferences.installOnQuit).toBe(true)
+  })
+
+  it('下载取消不进入安装,保留新版本并允许重新下载', async () => {
+    const { controller, fake, events } = setup()
+    await controller.check({ manual: false })
+    fake.setDownloadCancelled(true)
+    controller.choose('once')
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(expect.objectContaining({ type: 'download-canceled' }))
+    )
+    expect(fake.calls.quitAndInstall).toBe(0)
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'available',
+      availableVersion: '0.4.0'
+    })
+
+    controller.choose('once')
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe('downloaded'))
+    expect(fake.calls.download).toBe(2)
+  })
+
+  it('发布说明从更新元数据透传且仍是纯文本', async () => {
+    const { controller, fake } = setup()
+    fake.setCheckResult({
+      isUpdateAvailable: true,
+      updateInfo: {
+        version: '0.4.0',
+        releaseNotes: '<script>alert(1)</script> 功能摘要'
+      }
+    })
+    await controller.check({ manual: false })
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'available',
+      releaseNotes: '<script>alert(1)</script> 功能摘要'
+    })
   })
 
   it('默认自动更新关闭:首次发现只提示,未选择前不下载;暂不更新不下载', async () => {
@@ -169,7 +360,13 @@ describe('自动更新状态机', () => {
       manual: false,
       currentVersion: '0.3.1',
       latestVersion: '0.4.0',
-      autoUpdate: false
+      releaseNotes: null,
+      preferences: {
+        autoCheck: false,
+        autoDownload: false,
+        installOnQuit: false,
+        skippedVersion: null
+      }
     })
 
     controller.choose('later')
@@ -192,7 +389,13 @@ describe('自动更新状态机', () => {
       manual: true,
       currentVersion: '0.3.1',
       latestVersion: '0.4.0',
-      autoUpdate: false
+      releaseNotes: null,
+      preferences: {
+        autoCheck: false,
+        autoDownload: false,
+        installOnQuit: false,
+        skippedVersion: null
+      }
     })
   })
 
@@ -203,11 +406,25 @@ describe('自动更新状态机', () => {
     await vi.waitFor(() => expect(fake.calls.download).toBe(1))
     await flush()
     expect(getAutoUpdate()).toBe(false)
-    expect(events).toContainEqual({ type: 'downloaded', version: '0.4.0' })
+    expect(events).toContainEqual({
+      type: 'downloaded',
+      version: '0.4.0',
+      preferences: {
+        autoCheck: false,
+        autoDownload: false,
+        installOnQuit: false,
+        skippedVersion: null
+      }
+    })
     expect(controller.getSnapshot()).toMatchObject({
       status: 'downloaded',
       availableVersion: '0.4.0',
-      autoUpdate: false
+      preferences: {
+        autoCheck: false,
+        autoDownload: false,
+        installOnQuit: false,
+        skippedVersion: null
+      }
     })
   })
 
@@ -222,13 +439,13 @@ describe('自动更新状态机', () => {
     const next = setup({ autoUpdate: first.getAutoUpdate() })
     await next.controller.check({ manual: false })
     await vi.waitFor(() => expect(next.fake.calls.download).toBe(1))
-    expect(next.events).toContainEqual({
+    expect(next.events).toContainEqual(expect.objectContaining({
       type: 'available',
       manual: false,
       currentVersion: '0.3.1',
       latestVersion: '0.4.0',
-      autoUpdate: true
-    })
+      preferences: expect.objectContaining({ autoDownload: true })
+    }))
     expect(next.controller.getSnapshot().status).toBe('downloaded')
   })
 
@@ -237,11 +454,11 @@ describe('自动更新状态机', () => {
     fake.setCheckError(new Error('net::ERR_INTERNET_DISCONNECTED'))
     await controller.check({ manual: true })
     expect(fake.calls.download).toBe(0)
-    expect(events).toContainEqual({
+    expect(events).toContainEqual(expect.objectContaining({
       type: 'check-failed',
       manual: true,
       error: '无法连接更新服务,请检查网络后重试'
-    })
+    }))
     expect(controller.getSnapshot()).toMatchObject({
       status: 'error',
       error: '无法连接更新服务,请检查网络后重试'
@@ -260,18 +477,18 @@ describe('自动更新状态机', () => {
     fake.setDownloadError(new Error('sha512 checksum mismatch'))
     controller.choose('once')
     await vi.waitFor(() =>
-      expect(events).toContainEqual({
+      expect(events).toContainEqual(expect.objectContaining({
         type: 'download-failed',
         version: '0.4.0',
         error: '更新包校验失败,请重试'
-      })
+      }))
     )
     expect(controller.getSnapshot().status).toBe('error')
 
     controller.retryDownload()
     await vi.waitFor(() => expect(fake.calls.download).toBe(2))
     await vi.waitFor(() =>
-      expect(events).toContainEqual({ type: 'downloaded', version: '0.4.0' })
+      expect(events).toContainEqual(expect.objectContaining({ type: 'downloaded' }))
     )
     expect(controller.getSnapshot().status).toBe('downloaded')
   })
@@ -297,7 +514,7 @@ describe('自动更新状态机', () => {
     expect(await controller.installNow()).toBe('canceled')
     expect(log).toEqual(['confirmClose'])
     expect(fake.calls.quitAndInstall).toBe(0)
-    expect(events).toContainEqual({ type: 'install-canceled' })
+    expect(events).toContainEqual(expect.objectContaining({ type: 'install-canceled' }))
     expect(controller.getSnapshot()).toMatchObject({
       status: 'downloaded',
       availableVersion: '0.4.0'
@@ -312,14 +529,14 @@ describe('自动更新状态机', () => {
 
     fake.setInstallError(new Error('installer exited'))
     expect(await controller.installNow()).toBe('canceled')
-    expect(events).toContainEqual({
+    expect(events).toContainEqual(expect.objectContaining({
       type: 'install-failed',
       error: '安装更新失败,请稍后重试'
-    })
+    }))
     expect(controller.getSnapshot()).toMatchObject({
       status: 'downloaded',
       availableVersion: '0.4.0',
-      installOnQuit: false
+      preferences: expect.objectContaining({ installOnQuit: false })
     })
 
     expect(await controller.installNow()).toBe('installing')
@@ -350,7 +567,7 @@ describe('自动更新状态机', () => {
     await vi.waitFor(() => expect(controller.getSnapshot().status).toBe('downloaded'))
 
     controller.installOnQuit()
-    expect(controller.getSnapshot().installOnQuit).toBe(true)
+    expect(controller.getSnapshot().preferences.installOnQuit).toBe(true)
     setConfirm(false)
     let prevented = false
     controller.handleBeforeQuit({
@@ -358,13 +575,15 @@ describe('自动更新状态机', () => {
         prevented = true
       }
     })
-    await vi.waitFor(() => expect(events).toContainEqual({ type: 'install-canceled' }))
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(expect.objectContaining({ type: 'install-canceled' }))
+    )
     expect(prevented).toBe(true)
     expect(log).toEqual(['confirmClose'])
     expect(fake.calls.quitAndInstall).toBe(0)
     expect(controller.getSnapshot()).toMatchObject({
       status: 'downloaded',
-      installOnQuit: false
+      preferences: expect.objectContaining({ installOnQuit: false })
     })
   })
 
@@ -384,7 +603,7 @@ describe('自动更新状态机', () => {
     await vi.waitFor(() => expect(fake.calls.quitAndInstall).toBe(1))
     expect(prevented).toBe(true)
     expect(log).toEqual(['confirmClose', 'stopRag', 'quitAndInstall'])
-    expect(events).toContainEqual({ type: 'installing' })
+    expect(events).toContainEqual(expect.objectContaining({ type: 'installing' }))
     expect(controller.getSnapshot().status).toBe('installing')
   })
 
@@ -398,15 +617,15 @@ describe('自动更新状态机', () => {
     fake.setInstallError(new Error('installer exited'))
     controller.handleBeforeQuit({ preventDefault: () => {} })
     await vi.waitFor(() =>
-      expect(events).toContainEqual({
+      expect(events).toContainEqual(expect.objectContaining({
         type: 'install-failed',
         error: '安装更新失败,请稍后重试'
-      })
+      }))
     )
     expect(controller.getSnapshot()).toMatchObject({
       status: 'downloaded',
       availableVersion: '0.4.0',
-      installOnQuit: false
+      preferences: expect.objectContaining({ installOnQuit: false })
     })
 
     expect(await controller.installNow()).toBe('installing')

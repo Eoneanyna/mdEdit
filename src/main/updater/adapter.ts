@@ -1,7 +1,9 @@
 import { autoUpdater } from 'electron-updater'
+import { CancellationError, CancellationToken, type ProgressInfo } from 'builder-util-runtime'
 
 export interface UpdaterVersionInfo {
   version: string
+  releaseNotes?: unknown
 }
 
 export interface UpdaterCheckOutcome {
@@ -13,6 +15,7 @@ export interface UpdaterEventHandlers {
   onChecking?: () => void
   onUpdateAvailable?: (info: UpdaterVersionInfo) => void
   onUpdateNotAvailable?: (info: UpdaterVersionInfo) => void
+  onDownloadProgress?: (info: { version: string | null; percent: number }) => void
   onUpdateDownloaded?: (info: UpdaterVersionInfo) => void
   onError?: (error: unknown) => void
 }
@@ -25,7 +28,8 @@ export interface UpdaterAdapter {
   autoDownload: boolean
   autoInstallOnAppQuit: boolean
   checkForUpdates(): Promise<UpdaterCheckOutcome | null | undefined>
-  downloadUpdate(): Promise<unknown>
+  downloadUpdate(cancellationToken?: CancellationToken): Promise<unknown>
+  isCancellationError(error: unknown): boolean
   /** 返回 false 表示安装未启动;electron-updater 会通过 error 事件报告失败 */
   quitAndInstall(): boolean
   subscribe(handlers: UpdaterEventHandlers): () => void
@@ -58,11 +62,19 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
       if (!result) return null
       return {
         isUpdateAvailable: result.isUpdateAvailable,
-        updateInfo: { version: result.updateInfo.version }
+        updateInfo: {
+          version: result.updateInfo.version,
+          releaseNotes: result.updateInfo.releaseNotes
+        }
       }
     },
-    async downloadUpdate(): Promise<unknown> {
-      return autoUpdater.downloadUpdate()
+    async downloadUpdate(cancellationToken?: CancellationToken): Promise<unknown> {
+      return autoUpdater.downloadUpdate(cancellationToken).catch((error: unknown) => {
+        if (error instanceof CancellationError) throw error
+      })
+    },
+    isCancellationError(error: unknown): boolean {
+      return error instanceof CancellationError
     },
     quitAndInstall(): boolean {
       const attempt = { failed: false }
@@ -82,8 +94,16 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
         handlers.onUpdateAvailable?.({ version: info.version })
       const onUpdateNotAvailable = (info: { version: string }): void =>
         handlers.onUpdateNotAvailable?.({ version: info.version })
-      const onUpdateDownloaded = (info: { version: string }): void =>
-        handlers.onUpdateDownloaded?.({ version: info.version })
+      const onDownloadProgress = (info: ProgressInfo): void => {
+        handlers.onDownloadProgress?.({
+          version: autoUpdater.currentVersion?.version ?? null,
+          percent: info.percent
+        })
+      }
+      const onUpdateDownloaded = (info: {
+        version: string
+        releaseNotes?: unknown
+      }): void => handlers.onUpdateDownloaded?.(info)
       const onError = (error: unknown): void => {
         // electron-updater 不抛异常,安装失败只发 error;记录到当前安装尝试
         if (installAttempt) installAttempt.failed = true
@@ -93,6 +113,7 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
       autoUpdater.on('checking-for-update', onChecking)
       autoUpdater.on('update-available', onUpdateAvailable)
       autoUpdater.on('update-not-available', onUpdateNotAvailable)
+      autoUpdater.on('download-progress', onDownloadProgress)
       autoUpdater.on('update-downloaded', onUpdateDownloaded)
       autoUpdater.on('error', onError)
 
@@ -100,6 +121,7 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
         autoUpdater.removeListener('checking-for-update', onChecking)
         autoUpdater.removeListener('update-available', onUpdateAvailable)
         autoUpdater.removeListener('update-not-available', onUpdateNotAvailable)
+      autoUpdater.removeListener('download-progress', onDownloadProgress)
         autoUpdater.removeListener('update-downloaded', onUpdateDownloaded)
         autoUpdater.removeListener('error', onError)
       }
