@@ -216,7 +216,7 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
         showErrorWithRetry('下载更新失败', event.error, (shell) => void retryDownload(shell))
         return
       case 'install-failed':
-        showMessage('安装更新失败', event.error)
+        showErrorWithRetry('安装更新失败', event.error, (shell) => void installNow(shell))
         return
       case 'install-canceled':
         options.notify('已取消安装更新')

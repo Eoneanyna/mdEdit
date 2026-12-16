@@ -98,6 +98,17 @@ async function failNextDownload(app: AppHarness['app'], message: string): Promis
   }, message)
 }
 
+async function failNextInstall(app: AppHarness['app'], message: string): Promise<void> {
+  await app.evaluate((_electron, reason) => {
+    const hooks = (
+      globalThis as unknown as {
+        __mdeditUpdaterTest: { failNextInstall(message: string): void }
+      }
+    ).__mdeditUpdaterTest
+    hooks.failNextInstall(reason)
+  }, message)
+}
+
 /**
  * 替换主进程原生保存/放弃/取消对话框的返回值。
  * 安装更新复用未保存保护,借此验证取消、保存与不保存三条路径。
@@ -277,6 +288,31 @@ test('立即重启安装选择保存会落盘,随后停止 RAG 并执行安装',
   expect(calls.stopRag).toBe(1)
   expect((await updaterState(app)).status).toBe('installing')
   await expect(dialog).toBeHidden()
+})
+
+test('安装失败会回到已下载并提示可重试,重试后可再次安装', async () => {
+  const launched = await launchWithUpdater()
+  const { app, win } = launched
+  await downloadOnce(win)
+  await failNextInstall(app, 'installer exited')
+
+  const dialog = win.locator('.update-dialog')
+  await dialog.getByRole('button', { name: '立即重启安装' }).click()
+  await expect(dialog).toContainText('安装更新失败')
+  await expect(dialog).toContainText('安装更新失败,请稍后重试')
+  await expect(dialog.locator('.prompt__btn')).toHaveText(['重试', '关闭'])
+
+  expect(await updaterState(app)).toMatchObject({
+    status: 'downloaded',
+    availableVersion: newerVersion,
+    installOnQuit: false
+  })
+  expect((await updaterCalls(app)).quitAndInstall).toBe(1)
+
+  await dialog.getByRole('button', { name: '重试' }).click()
+  await expect(dialog).toBeHidden()
+  await expect.poll(async () => (await updaterCalls(app)).quitAndInstall).toBe(2)
+  expect((await updaterState(app)).status).toBe('installing')
 })
 
 test('退出时安装同样拦截未保存文档,确认后先停止 RAG 再安装', async () => {

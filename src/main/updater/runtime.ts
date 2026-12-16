@@ -28,6 +28,7 @@ interface TestUpdaterStub extends UpdaterAdapter {
   setAvailableVersion(version: string | null): void
   failNextDownload(message: string): void
   failNextCheck(message: string): void
+  failNextInstall(message: string): void
 }
 
 let controller: UpdaterController | null = null
@@ -53,6 +54,7 @@ function createTestUpdaterStub(initialVersion: string | null): TestUpdaterStub {
   let handlers: UpdaterEventHandlers | null = null
   let nextDownloadError: string | null = null
   let nextCheckError: string | null = null
+  let nextInstallError: string | null = null
 
   return {
     autoDownload: false,
@@ -94,8 +96,15 @@ function createTestUpdaterStub(initialVersion: string | null): TestUpdaterStub {
       handlers?.onUpdateDownloaded?.({ version })
       return []
     },
-    quitAndInstall(): void {
+    quitAndInstall(): boolean {
       if (testLog) testLog.quitAndInstall += 1
+      if (nextInstallError) {
+        const error = new Error(nextInstallError)
+        nextInstallError = null
+        handlers?.onError?.(error)
+        return false
+      }
+      return true
     },
     setAvailableVersion(version: string | null): void {
       availableVersion = version
@@ -105,6 +114,9 @@ function createTestUpdaterStub(initialVersion: string | null): TestUpdaterStub {
     },
     failNextCheck(message: string): void {
       nextCheckError = message
+    },
+    failNextInstall(message: string): void {
+      nextInstallError = message
     }
   }
 }
@@ -173,6 +185,9 @@ export function installUpdaterTestHooks(): void {
     },
     failNextCheck: (message: string): void => {
       testStub?.failNextCheck(message)
+    },
+    failNextInstall: (message: string): void => {
+      testStub?.failNextInstall(message)
     },
     getCalls: (): TestLog & { events: string[] } => ({
       ...(testLog ?? { check: 0, download: 0, quitAndInstall: 0, stopRag: 0 }),

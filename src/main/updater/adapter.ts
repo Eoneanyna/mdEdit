@@ -26,7 +26,8 @@ export interface UpdaterAdapter {
   autoInstallOnAppQuit: boolean
   checkForUpdates(): Promise<UpdaterCheckOutcome | null | undefined>
   downloadUpdate(): Promise<unknown>
-  quitAndInstall(): void
+  /** 返回 false 表示安装未启动;electron-updater 会通过 error 事件报告失败 */
+  quitAndInstall(): boolean
   subscribe(handlers: UpdaterEventHandlers): () => void
 }
 
@@ -36,6 +37,8 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
   autoUpdater.allowPrerelease = false
   autoUpdater.allowDowngrade = false
   autoUpdater.logger = null
+
+  let installAttempt: { failed: boolean } | null = null
 
   return {
     get autoDownload(): boolean {
@@ -61,8 +64,17 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
     async downloadUpdate(): Promise<unknown> {
       return autoUpdater.downloadUpdate()
     },
-    quitAndInstall(): void {
-      autoUpdater.quitAndInstall(true, true)
+    quitAndInstall(): boolean {
+      const attempt = { failed: false }
+      installAttempt = attempt
+      try {
+        autoUpdater.quitAndInstall(true, true)
+      } catch {
+        attempt.failed = true
+      } finally {
+        if (installAttempt === attempt) installAttempt = null
+      }
+      return !attempt.failed
     },
     subscribe(handlers: UpdaterEventHandlers): () => void {
       const onChecking = (): void => handlers.onChecking?.()
@@ -72,7 +84,11 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
         handlers.onUpdateNotAvailable?.({ version: info.version })
       const onUpdateDownloaded = (info: { version: string }): void =>
         handlers.onUpdateDownloaded?.({ version: info.version })
-      const onError = (error: unknown): void => handlers.onError?.(error)
+      const onError = (error: unknown): void => {
+        // electron-updater 不抛异常,安装失败只发 error;记录到当前安装尝试
+        if (installAttempt) installAttempt.failed = true
+        handlers.onError?.(error)
+      }
 
       autoUpdater.on('checking-for-update', onChecking)
       autoUpdater.on('update-available', onUpdateAvailable)

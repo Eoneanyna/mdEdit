@@ -49,6 +49,7 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
   let quitInstallArmed = false
   let installing = false
   let quitInstallInProgress = false
+  let installFailureReported = false
   let adapter: UpdaterAdapter | null = null
   let unsubscribe: (() => void) | null = null
 
@@ -116,6 +117,22 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     options.emitEvent({ type: 'download-failed', version: availableVersion, error: lastError })
   }
 
+  function reportInstallFailure(error: unknown): void {
+    if (installFailureReported) return
+    installFailureReported = true
+    installing = false
+    status = availableVersion ? 'downloaded' : 'idle'
+    quitInstallArmed = false
+    lastError = readableUpdaterError(error, 'install')
+    lastErrorStage = 'install'
+    options.emitEvent({ type: 'install-failed', error: lastError })
+  }
+
+  function failActiveInstall(error: unknown): void {
+    if (!installing && status !== 'installing') return
+    reportInstallFailure(error)
+  }
+
   function handlerSet(): UpdaterEventHandlers {
     return {
       onUpdateAvailable: (info) => {
@@ -130,6 +147,7 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
       onError: (error) => {
         if (status === 'checking') handleCheckFailed(error, manualCheck)
         else if (status === 'downloading') handleDownloadFailed(error)
+        else if (status === 'installing') failActiveInstall(error)
       }
     }
   }
@@ -260,21 +278,20 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     if (status !== 'downloaded' || !availableVersion || installing) return 'canceled'
 
     const current = ensureAdapter()
+    installFailureReported = false
+    lastError = null
+    lastErrorStage = null
     try {
       await options.stopRag()
       installing = true
       status = 'installing'
       quitInstallArmed = false
       options.emitEvent({ type: 'installing' })
-      current.quitAndInstall()
-      return 'installing'
+      const started = current.quitAndInstall()
+      if (!started) reportInstallFailure(new Error('install did not start'))
+      return status === 'installing' ? 'installing' : 'canceled'
     } catch (error) {
-      installing = false
-      status = availableVersion ? 'downloaded' : 'idle'
-      options.emitEvent({
-        type: 'install-failed',
-        error: readableUpdaterError(error, 'install')
-      })
+      reportInstallFailure(error)
       return 'canceled'
     }
   }
@@ -300,20 +317,18 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
         }
         if (!availableVersion) return
         const current = ensureAdapter()
+        installFailureReported = false
+        lastError = null
+        lastErrorStage = null
         await options.stopRag()
         installing = true
         status = 'installing'
         quitInstallArmed = false
         options.emitEvent({ type: 'installing' })
-        current.quitAndInstall()
+        const started = current.quitAndInstall()
+        if (!started) reportInstallFailure(new Error('install did not start'))
       } catch (error) {
-        installing = false
-        status = availableVersion ? 'downloaded' : 'idle'
-        quitInstallArmed = false
-        options.emitEvent({
-          type: 'install-failed',
-          error: readableUpdaterError(error, 'install')
-        })
+        reportInstallFailure(error)
       } finally {
         quitInstallInProgress = false
       }

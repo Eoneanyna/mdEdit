@@ -15,6 +15,7 @@ interface FakeAdapterHandle {
   setCheckResult(result: UpdaterCheckOutcome): void
   setCheckError(error: unknown): void
   setDownloadError(error: unknown): void
+  setInstallError(error: unknown): void
 }
 
 function createFakeAdapter(): FakeAdapterHandle {
@@ -25,6 +26,7 @@ function createFakeAdapter(): FakeAdapterHandle {
   }
   let checkError: unknown = null
   let downloadError: unknown = null
+  let installError: unknown = null
   const calls = { check: 0, download: 0, quitAndInstall: 0 }
   const hooks = { onQuitAndInstall: (): void => {} }
 
@@ -57,9 +59,16 @@ function createFakeAdapter(): FakeAdapterHandle {
       handlers?.onUpdateDownloaded?.(checkResult.updateInfo)
       return []
     },
-    quitAndInstall(): void {
+    quitAndInstall(): boolean {
       calls.quitAndInstall += 1
       hooks.onQuitAndInstall()
+      if (installError) {
+        const error = installError
+        installError = null
+        handlers?.onError?.(error)
+        return false
+      }
+      return true
     },
     subscribe(next: UpdaterEventHandlers): () => void {
       handlers = next
@@ -81,6 +90,9 @@ function createFakeAdapter(): FakeAdapterHandle {
     },
     setDownloadError(error) {
       downloadError = error
+    },
+    setInstallError(error) {
+      installError = error
     }
   }
 }
@@ -292,6 +304,45 @@ describe('自动更新状态机', () => {
     })
   })
 
+  it('立即安装失败会回滚到已下载并发出 install-failed,之后仍可重新安装', async () => {
+    const { controller, fake, events } = setup()
+    await controller.check({ manual: false })
+    controller.choose('once')
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe('downloaded'))
+
+    fake.setInstallError(new Error('installer exited'))
+    expect(await controller.installNow()).toBe('canceled')
+    expect(events).toContainEqual({
+      type: 'install-failed',
+      error: '安装更新失败,请稍后重试'
+    })
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'downloaded',
+      availableVersion: '0.4.0',
+      installOnQuit: false
+    })
+
+    expect(await controller.installNow()).toBe('installing')
+    expect(fake.calls.quitAndInstall).toBe(2)
+  })
+
+  it('安装失败后不会残留 installing 状态阻止检查,手动检查重新展示已下载', async () => {
+    const { controller, fake, events } = setup()
+    await controller.check({ manual: false })
+    controller.choose('once')
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe('downloaded'))
+
+    fake.setInstallError(new Error('installer exited'))
+    await controller.installNow()
+    expect(controller.getSnapshot().status).toBe('downloaded')
+
+    await controller.check({ manual: true })
+    expect(fake.calls.check).toBe(1)
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'downloaded', version: '0.4.0' })
+    )
+  })
+
   it('退出时安装复用未保存保护,取消则不安装且保留下载', async () => {
     const { controller, fake, log, events, setConfirm } = setup()
     await controller.check({ manual: false })
@@ -335,5 +386,30 @@ describe('自动更新状态机', () => {
     expect(log).toEqual(['confirmClose', 'stopRag', 'quitAndInstall'])
     expect(events).toContainEqual({ type: 'installing' })
     expect(controller.getSnapshot().status).toBe('installing')
+  })
+
+  it('退出时安装失败会回滚到已下载并发出 install-failed,之后仍可重新安装', async () => {
+    const { controller, fake, events } = setup()
+    await controller.check({ manual: false })
+    controller.choose('once')
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe('downloaded'))
+
+    controller.installOnQuit()
+    fake.setInstallError(new Error('installer exited'))
+    controller.handleBeforeQuit({ preventDefault: () => {} })
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({
+        type: 'install-failed',
+        error: '安装更新失败,请稍后重试'
+      })
+    )
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'downloaded',
+      availableVersion: '0.4.0',
+      installOnQuit: false
+    })
+
+    expect(await controller.installNow()).toBe('installing')
+    expect(fake.calls.quitAndInstall).toBe(2)
   })
 })

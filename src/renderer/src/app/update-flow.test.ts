@@ -280,6 +280,7 @@ describe('自动更新交互流程', () => {
     emit({ type: 'install-failed', error: '安装更新失败,请稍后重试' })
     expect(text()).toContain('安装更新失败')
     expect(text()).toContain('安装更新失败,请稍后重试')
+    expect(buttons().map((button) => button.textContent)).toEqual(['重试', '关闭'])
   })
 
   it('初始化时恢复已下载和待选择状态', async () => {
