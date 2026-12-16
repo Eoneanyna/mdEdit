@@ -129,3 +129,40 @@ export function evaluateRelease(
     latestVersion: release.version
   }
 }
+
+export type UpdaterChoice = 'enable' | 'once' | 'later'
+
+export type UpdaterStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+  | 'installing'
+
+export interface AutoUpdateSnapshot {
+  status: UpdaterStatus
+  currentVersion: string
+  availableVersion: string | null
+  error: string | null
+  autoUpdate: boolean
+  installOnQuit: boolean
+}
+
+export type UpdaterEvent =
+  | { type: 'checking'; manual: boolean }
+  | { type: 'up-to-date'; manual: boolean; currentVersion: string; latestVersion: string }
+  | { type: 'check-failed'; manual: boolean; error: string }
+  | {
+      type: 'available'
+      manual: boolean
+      currentVersion: string
+      latestVersion: string
+      autoUpdate: boolean
+    }
+  | { type: 'downloaded'; version: string }
+  | { type: 'download-failed'; version: string | null; error: string }
+  | { type: 'installing' }
+  | { type: 'install-canceled' }
+  | { type: 'install-failed'; error: string }

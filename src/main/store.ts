@@ -16,6 +16,8 @@ interface Settings {
   fileFilter: FileKind[] | null
   /** 鏄惁鍦ㄥ仠姝㈣緭鍏ュ悗鑷姩淇濆瓨 */
   autoSave: boolean
+  /** 是否在发现新版本后自动下载(默认关闭,首次提示时用户可开启) */
+  autoUpdate: boolean
   /** 每个文件上次的阅读进度,键为文件绝对路径 */
   readingProgress: Record<string, ReadingProgress>
 }
@@ -26,6 +28,7 @@ const DEFAULTS: Settings = {
   externalApps: {},
   fileFilter: null,
   autoSave: true,
+  autoUpdate: false,
   readingProgress: {}
 }
 
@@ -86,6 +89,14 @@ export function getAutoSave(): boolean {
 
 export function setAutoSave(enabled: boolean): void {
   write({ ...read(), autoSave: enabled })
+}
+
+export function getAutoUpdate(): boolean {
+  return read().autoUpdate === true
+}
+
+export function setAutoUpdate(enabled: boolean): void {
+  write({ ...read(), autoUpdate: enabled === true })
 }
 
 export function getFileFilter(): FileKind[] | null {

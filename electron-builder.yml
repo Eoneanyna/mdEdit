@@ -7,6 +7,12 @@ directories:
   buildResources: build
   output: release
 
+# 更新源:仅用于生成 resources/app-update.yml;CI 仍用 --publish never,由 release job 上传草稿
+publish:
+  provider: github
+  owner: Eoneanyna
+  repo: mdEdit
+
 # 打包阶段拉取 Electron 二进制走国内镜像,不依赖 .npmrc 的 npm 自定义 config
 # (后者在 npm 12 会失效,这里独立配置一份保证打包链路始终可用)
 electronDownload:

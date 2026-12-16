@@ -9,7 +9,6 @@ import { createSearchBar } from './search/search-bar'
 import { showOpenWithMenu } from './sidebar/open-with'
 import { FileTree } from './sidebar/tree'
 import { DocumentState } from './state/document'
-import { showUpdateDialog } from './ui/update-dialog'
 import { createAiPanelWiring } from './app/ai-panel-wiring'
 import { createAutoSave } from './app/auto-save'
 import { APP_SHELL_HTML, el, requireRoot } from './app/dom'
@@ -20,6 +19,7 @@ import { wireMenu } from './app/menu-wiring'
 import { createReadingProgress } from './app/reading-progress'
 import { createStatusBar } from './app/status-bar'
 import { createTabManager } from './app/tab-manager'
+import { createUpdateFlow } from './app/update-flow'
 import { restoreStartup, wireAppEvents } from './app/app-events'
 import { mountTestHooks } from './app/test-hooks'
 import { baseName } from './utils/path'
@@ -221,15 +221,16 @@ async function bootstrap(): Promise<void> {
     notify(enabled ? '已开启自动保存' : '已关闭自动保存')
   })
 
-  /** 检查更新:只查询 GitHub Releases 公开接口;失败在对话框内提示并可重试,不影响编辑 */
-  let closeUpdateDialog: (() => void) | null = null
-  const checkForUpdates = (): void => {
-    closeUpdateDialog?.()
-    closeUpdateDialog = showUpdateDialog({
-      run: () => window.api.checkUpdate(),
-      openRelease: (url) => window.api.openExternal(url)
-    })
-  }
+  /** 检查更新:自动更新平台走主进程链路,其余保持 GitHub Releases 下载页回退 */
+  const autoUpdateSupported = await window.api.isAutoUpdateSupported()
+  const updateFlow = createUpdateFlow({
+    autoUpdateSupported,
+    notify,
+    checkLegacy: () => window.api.checkUpdate(),
+    openRelease: (url) => window.api.openExternal(url)
+  })
+  const checkForUpdates = (): void => updateFlow.checkForUpdates()
+  window.addEventListener('beforeunload', () => updateFlow.dispose())
 
   const newDocument = (kind: 'markdown' | 'text'): void => {
     // 新建总是追加空白标签,不覆盖任何已打开文档

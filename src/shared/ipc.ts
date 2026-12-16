@@ -1,6 +1,6 @@
-import type { UpdateCheckResult } from './update'
+import type { AutoUpdateSnapshot, UpdateCheckResult, UpdaterChoice, UpdaterEvent } from './update'
 
-export type { UpdateCheckResult }
+export type { AutoUpdateSnapshot, UpdateCheckResult, UpdaterChoice, UpdaterEvent }
 
 /**
  * 主进程与渲染进程共享的 IPC 契约。
@@ -258,6 +258,22 @@ export interface RendererApi {
 
   /** 检查更新:查询 GitHub Releases 最新正式版本 */
   checkUpdate: () => Promise<Result<UpdateCheckResult>>
+  /** 当前安装形态是否启用应用内自动更新 */
+  isAutoUpdateSupported: () => Promise<boolean>
+  /** 手动触发自动更新检查(与启动延迟检查共用链路) */
+  checkAutoUpdate: (manual: boolean) => Promise<Result<null>>
+  /** 首次发现新版本时的选择 */
+  chooseAutoUpdate: (choice: UpdaterChoice) => Promise<Result<null>>
+  /** 下载失败后重试 */
+  retryUpdateDownload: () => Promise<Result<null>>
+  /** 立即重启并安装已下载的更新 */
+  installUpdateNow: () => Promise<Result<'installing' | 'canceled'>>
+  /** 安排在退出应用时安装已下载的更新 */
+  installUpdateOnQuit: () => Promise<Result<null>>
+  /** 读取主进程当前自动更新状态 */
+  getAutoUpdateState: () => Promise<AutoUpdateSnapshot>
+  /** 订阅主进程推送的自动更新事件 */
+  onAutoUpdateEvent: (handler: (event: UpdaterEvent) => void) => () => void
   /** 应用版本号,由主进程 app.getVersion() 提供 */
   getAppVersion: () => Promise<string>
 }

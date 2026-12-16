@@ -33,6 +33,7 @@ export interface PageHooks {
     openPath(filePath: string): Promise<void>
     save(forceDialog?: boolean): Promise<boolean>
     setTab(tab: 'files' | 'outline'): void
+    setAutoSave(on: boolean): void
     checkForUpdates(): void
     tabs: {
       list(): Array<{ id: string; name: string; path: string | null; dirty: boolean }>
@@ -158,9 +159,9 @@ async function killApp(app: ElectronApplication, closed: Promise<void>): Promise
  * 最近文件)串进断言;测试钩子由 --enable-test-hooks 开关开启。
  */
 export async function launchApp(
-  options: { env?: NodeJS.ProcessEnv; args?: string[] } = {}
+  options: { env?: NodeJS.ProcessEnv; args?: string[]; userData?: string } = {}
 ): Promise<AppHarness> {
-  const userData = mkdtempSync(join(tmpdir(), 'mdedit-e2e-'))
+  const userData = options.userData ?? mkdtempSync(join(tmpdir(), 'mdedit-e2e-'))
   // 末尾的附加参数可模拟「双击文件」时系统传入的文档路径
   const args = [MAIN, `--user-data-dir=${userData}`, '--enable-test-hooks', ...(options.args ?? [])]
   // CI 的 Linux 容器未配置 SUID sandbox helper,不关掉沙箱 Electron 会直接 fatal 退出。
