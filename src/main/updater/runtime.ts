@@ -1,7 +1,9 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, net } from 'electron'
+import { join } from 'node:path'
 import { CancellationToken, CancellationError } from 'builder-util-runtime'
 import { TEST_HOOKS_FLAG } from '@shared/ipc'
-import type { AutoUpdateSnapshot, UpdaterEvent } from '@shared/update'
+import { validateUpdateMetadata, type AutoUpdateSnapshot, type UpdaterEvent } from '@shared/update'
+import { UPDATER_DEV_CACHE_DIR_NAME, updateRetryDelayMs } from '@shared/update-schedule'
 import * as store from '../store'
 import { appVersion } from '../app-version'
 import { clearWindowCloseConfirmation, confirmWindowCanClose } from '../ipc/close-guard'
@@ -16,6 +18,13 @@ import { createUpdaterController, type UpdaterController } from './controller'
 import { createUpdateScheduler } from './scheduler'
 import { isAutoUpdateSupported } from './platform'
 import { scheduleStartupUpdateCheck } from './startup'
+import {
+  createUpdateMaintenance,
+  defaultMaintenancePaths,
+  resolveUpdaterCacheDir,
+  type UpdateMaintenance,
+  type UpdateCleanupReason
+} from './maintenance'
 
 export const STARTUP_UPDATE_CHECK_DELAY_MS = 3_000
 
@@ -31,8 +40,10 @@ interface TestUpdaterStub extends UpdaterAdapter {
   setAvailableVersion(version: string | null): void
   failNextDownload(message: string): void
   failNextCheck(message: string): void
+  failChecks(count: number, message: string): void
   failNextInstall(message: string): void
   emitDownloadProgress(percent: number): void
+  setAvailableMetadata(metadata: unknown | null): void
 }
 
 let controller: UpdaterController | null = null
@@ -41,8 +52,29 @@ let testStub: TestUpdaterStub | null = null
 let testLog: TestLog | null = null
 let testEvents: string[] = []
 let testCancelDownload: (() => void) | null = null
+let testOnline: boolean | null = null
+let testRetryDelays: number[] | null = null
+let maintenanceOverride: UpdateMaintenance | null = null
+let testSkipStartup = false
+
+function getMaintenance(): UpdateMaintenance {
+  if (maintenanceOverride) return maintenanceOverride
+  const userDataDir = app.getPath('userData')
+  const cacheDir = resolveUpdaterCacheDir({
+    isPackaged: app.isPackaged,
+    platform: process.platform,
+    resourcesPath: process.resourcesPath,
+    appName: app.getName(),
+    userDataDir
+  })
+  maintenanceOverride = createUpdateMaintenance(
+    defaultMaintenancePaths({ userDataDir, cacheDir })
+  )
+  return maintenanceOverride
+}
 
 function broadcast(event: UpdaterEvent): void {
+  getMaintenance().log(event)
   if (testLog) testEvents.push(event.type)
   if (event.type === 'install-failed') {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -58,9 +90,11 @@ function createTestUpdaterStub(initialVersion: string | null): TestUpdaterStub {
   let availableVersion = initialVersion
   let handlers: UpdaterEventHandlers | null = null
   let nextDownloadError: string | null = null
-  let nextCheckError: string | null = null
+  let checkFailuresRemaining = 0
+  let checkFailureMessage = ''
   let nextInstallError: string | null = null
   let nextDownloadCancel = false
+  let metadataOverride: unknown | null = null
   testCancelDownload = () => {
     nextDownloadCancel = true
   }
@@ -78,24 +112,20 @@ function createTestUpdaterStub(initialVersion: string | null): TestUpdaterStub {
       if (testLog) testLog.check += 1
       handlers?.onChecking?.()
       await Promise.resolve()
-      if (nextCheckError) {
-        const error = new Error(nextCheckError)
-        nextCheckError = null
+      if (checkFailuresRemaining > 0) {
+        checkFailuresRemaining -= 1
+        const error = new Error(checkFailureMessage)
         handlers?.onError?.(error)
         throw error
       }
       if (availableVersion) {
-        handlers?.onUpdateAvailable?.({
-          version: availableVersion,
-          releaseNotes: `mdEdit ${availableVersion}\n\n- 支持发布说明预览。`
-        })
-        return {
-          isUpdateAvailable: true,
-          updateInfo: {
-            version: availableVersion,
-            releaseNotes: `mdEdit ${availableVersion}\n\n- 支持发布说明预览。`
-          }
+        const updateInfo = (metadataOverride ?? defaultUpdateInfo(availableVersion)) as {
+          version: string
+          releaseNotes?: unknown
+          [key: string]: unknown
         }
+        handlers?.onUpdateAvailable?.(updateInfo)
+        return { isUpdateAvailable: true, updateInfo }
       }
       const current = appVersion()
       handlers?.onUpdateNotAvailable?.({ version: current })
@@ -154,7 +184,12 @@ function createTestUpdaterStub(initialVersion: string | null): TestUpdaterStub {
       nextDownloadError = message
     },
     failNextCheck(message: string): void {
-      nextCheckError = message
+      checkFailuresRemaining = 1
+      checkFailureMessage = message
+    },
+    failChecks(count: number, message: string): void {
+      checkFailuresRemaining = Math.max(0, Math.floor(count))
+      checkFailureMessage = message
     },
     failNextInstall(message: string): void {
       nextInstallError = message
@@ -162,7 +197,33 @@ function createTestUpdaterStub(initialVersion: string | null): TestUpdaterStub {
     emitDownloadProgress(percent: number): void {
       if (testLog) testLog.downloadProgress += 1
       handlers?.onDownloadProgress?.({ version: availableVersion, percent })
+    },
+    setAvailableMetadata(metadata: unknown | null): void {
+      metadataOverride = metadata
     }
+  }
+}
+
+function defaultUpdateInfo(version: string): {
+  version: string
+  releaseNotes: string
+  files: Array<{ url: string; sha512: string; size: number }>
+  path: string
+  sha512: string
+  releaseDate: string
+} {
+  const fileName =
+    process.platform === 'linux'
+      ? `mdEdit-${version}-linux-x64.AppImage`
+      : `mdEdit-${version}-win-x64.exe`
+  const sha512 = 'dGVzdC1zaGE1MTItZm9yLW1kZWRpdC11cGRhdGVy'
+  return {
+    version,
+    releaseNotes: `mdEdit ${version}\n\n- 支持发布说明预览。`,
+    files: [{ url: fileName, sha512, size: 1024 }],
+    path: fileName,
+    sha512,
+    releaseDate: '2026-12-16T00:00:00.000Z'
   }
 }
 
@@ -181,6 +242,16 @@ export function getUpdaterController(): UpdaterController {
   controller = createUpdaterController({
     createAdapter: createElectronUpdaterAdapter,
     isSupported: platformSupported,
+    isOnline: () => {
+      if (testOnline !== null) return testOnline
+      try {
+        return net.isOnline()
+      } catch {
+        return true
+      }
+    },
+    validateMetadata: (info, currentVersion) =>
+      validateUpdateMetadata(info, currentVersion, process.platform),
     currentVersion: appVersion,
     preferences: {
       getAutoUpdate: store.getAutoUpdate,
@@ -203,7 +274,20 @@ export function getUpdaterController(): UpdaterController {
     stopRag: async () => {
       if (testLog) testLog.stopRag += 1
       await stopRagProcess()
-    }
+    },
+    cleanupDownload: (reason) => {
+      getMaintenance().cleanupIncomplete(reason)
+    },
+    retryDelayMs: (failureCount) => {
+      if (testRetryDelays && testRetryDelays.length > 0) {
+        return testRetryDelays[Math.min(failureCount - 1, testRetryDelays.length - 1)]
+      }
+      return updateRetryDelayMs(failureCount)
+    },
+    paths: () => ({
+      cache: getMaintenance().paths.cacheDir,
+      log: getMaintenance().paths.logFile
+    })
   })
   return controller
 }
@@ -211,7 +295,11 @@ export function getUpdaterController(): UpdaterController {
 export function startStartupUpdateCheck(
   delayMs: number = STARTUP_UPDATE_CHECK_DELAY_MS
 ): () => void {
+  if (testSkipStartup) return () => {}
   const updater = getUpdaterController()
+  const maintenance = getMaintenance()
+  maintenance.cleanupExpiredCache()
+  maintenance.cleanupIncomplete('startup')
   const scheduler = createUpdateScheduler(() => updater.check({ manual: false }))
   return scheduleStartupUpdateCheck(() => {
     scheduler.tick()
@@ -226,6 +314,14 @@ export function installUpdaterTestHooks(): void {
       testSupported = true
       testLog = { check: 0, download: 0, quitAndInstall: 0, stopRag: 0, downloadProgress: 0 }
       testEvents = []
+      testOnline = null
+      testRetryDelays = null
+      maintenanceOverride = createUpdateMaintenance(
+        defaultMaintenancePaths({
+          userDataDir: app.getPath('userData'),
+          cacheDir: join(app.getPath('userData'), UPDATER_DEV_CACHE_DIR_NAME)
+        })
+      )
       testStub = createTestUpdaterStub(availableVersion)
       getUpdaterController().replaceAdapter(testStub)
     },
@@ -237,6 +333,9 @@ export function installUpdaterTestHooks(): void {
     },
     failNextCheck: (message: string): void => {
       testStub?.failNextCheck(message)
+    },
+    failChecks: (count: number, message: string): void => {
+      testStub?.failChecks(count, message)
     },
     failNextInstall: (message: string): void => {
       testStub?.failNextInstall(message)
@@ -258,6 +357,24 @@ export function installUpdaterTestHooks(): void {
     emitDownloadProgress: (percent: number): void => {
       testStub?.emitDownloadProgress(percent)
     },
+    setAvailableMetadata: (metadata: unknown | null): void => {
+      testStub?.setAvailableMetadata(metadata)
+    },
+    setOnline: (online: boolean): void => {
+      testOnline = online
+      getUpdaterController().handleNetworkChange(online)
+    },
+    setRetryDelays: (delays: number[]): void => {
+      testRetryDelays = delays.filter((value) => Number.isFinite(value) && value > 0)
+    },
+    checkBackground: (): Promise<void> => getUpdaterController().check({ manual: false }),
+    cleanupExpiredCache: (): number => getMaintenance().cleanupExpiredCache(),
+    cleanupIncomplete: (reason: UpdateCleanupReason): number =>
+      getMaintenance().cleanupIncomplete(reason),
+    getPaths: (): { cache: string; log: string } => {
+      const current = getMaintenance()
+      return { cache: current.paths.cacheDir, log: current.paths.logFile }
+    },
     getCalls: (): TestLog & { events: string[] } => ({
       ...(testLog ?? {
         check: 0,
@@ -276,5 +393,9 @@ export function installUpdaterTestHooks(): void {
     __mdeditUpdaterTest: hooks
   })
   const testVersion = process.env.MDEDIT_UPDATER_TEST_VERSION
-  if (testVersion !== undefined) hooks.enable(testVersion.trim() || null)
+  if (testVersion !== undefined) {
+    const normalized = testVersion.trim()
+    testSkipStartup = process.env.MDEDIT_UPDATER_TEST_NO_STARTUP === '1'
+    hooks.enable(normalized === 'none' ? null : normalized || null)
+  }
 }

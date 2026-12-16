@@ -7,6 +7,8 @@ import type {
   UpdaterEventHandlers
 } from './adapter'
 import { createUpdaterController } from './controller'
+import { updateRetryDelayMs } from '@shared/update-schedule'
+import { validateUpdateMetadata } from '@shared/update'
 
 interface FakeAdapterHandle {
   adapter: UpdaterAdapter
@@ -25,7 +27,10 @@ function createFakeAdapter(): FakeAdapterHandle {
   let handlers: UpdaterEventHandlers | null = null
   let checkResult: UpdaterCheckOutcome = {
     isUpdateAvailable: true,
-    updateInfo: { version: '0.4.0' }
+    updateInfo: {
+      version: '0.4.0',
+      files: [{ url: 'mdEdit-0.4.0-win-x64.exe', sha512: 'test-sha512' }]
+    }
   }
   let checkError: unknown = null
   let downloadError: unknown = null
@@ -145,6 +150,8 @@ function setup(
     supported?: boolean
     autoCheck?: boolean
     skippedVersion?: string | null
+    online?: boolean
+    platform?: string
   } = {}
 ) {
   const fake = createFakeAdapter()
@@ -157,6 +164,9 @@ function setup(
   let autoInstallOnQuit = false
   let skippedVersion = options.skippedVersion ?? null
   let confirmResult = true
+  let online = options.online ?? true
+  const cleanups: string[] = []
+  const scheduled: Array<{ delay: number; run: () => void; cancelled: boolean }> = []
 
   fake.hooks.onQuitAndInstall = () => log.push('quitAndInstall')
 
@@ -195,7 +205,25 @@ function setup(
     },
     stopRag: async () => {
       log.push('stopRag')
-    }
+    },
+    isOnline: () => online,
+    cleanupDownload: (reason) => {
+      cleanups.push(reason)
+    },
+    retryDelayMs: updateRetryDelayMs,
+    scheduleRetry: (run, delay) => {
+      const entry = { delay, run, cancelled: false }
+      scheduled.push(entry)
+      return () => {
+        entry.cancelled = true
+      }
+    },
+    ...(options.platform
+      ? {
+          validateMetadata: (info: unknown, currentVersion: string) =>
+            validateUpdateMetadata(info, currentVersion, options.platform)
+        }
+      : {})
   })
 
   return {
@@ -210,7 +238,12 @@ function setup(
     getAutoUpdate: () => autoUpdate,
     getAutoCheckUpdate: () => autoCheckUpdate,
     getSkippedVersion: () => skippedVersion,
-    setAutoInstallCalls
+    setAutoInstallCalls,
+    cleanups,
+    scheduled,
+    setOnline(value: boolean) {
+      online = value
+    }
   }
 }
 
@@ -335,7 +368,8 @@ describe('自动更新状态机', () => {
       isUpdateAvailable: true,
       updateInfo: {
         version: '0.4.0',
-        releaseNotes: '<script>alert(1)</script> 功能摘要'
+        releaseNotes: '<script>alert(1)</script> 功能摘要',
+        files: [{ url: 'mdEdit-0.4.0-win-x64.exe', sha512: 'test-sha512' }]
       }
     })
     await controller.check({ manual: false })
@@ -630,5 +664,227 @@ describe('自动更新状态机', () => {
 
     expect(await controller.installNow()).toBe('installing')
     expect(fake.calls.quitAndInstall).toBe(2)
+  })
+})
+
+describe('第三阶段健壮性与体验', () => {
+  it('后台检查连续失败按退避序列重试并封顶,成功后重置', async () => {
+    const { controller, fake, scheduled, events } = setup({ autoCheck: true })
+    fake.setCheckError(new Error('request timeout'))
+    await controller.check({ manual: false })
+    expect(scheduled.map((entry) => entry.delay)).toEqual([30_000])
+
+    for (let attempt = 1; attempt < 4; attempt += 1) {
+      scheduled[scheduled.length - 1].run()
+      await vi.waitFor(() => expect(scheduled.length).toBe(attempt + 1))
+    }
+    expect(scheduled.map((entry) => entry.delay)).toEqual([30_000, 120_000, 600_000, 1_800_000])
+
+    scheduled[scheduled.length - 1].run()
+    await vi.waitFor(() => expect(scheduled.length).toBe(5))
+    expect(scheduled[4].delay).toBe(1_800_000)
+
+    fake.setCheckError(null)
+    fake.setCheckResult({ isUpdateAvailable: false, updateInfo: { version: '0.3.1' } })
+    scheduled[4].run()
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe('idle'))
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'up-to-date', manual: false })
+    )
+    expect(scheduled).toHaveLength(5)
+  })
+
+  it('手动检查穿透待执行的退避重试并取消旧定时器', async () => {
+    const { controller, fake, scheduled } = setup({ autoCheck: true })
+    fake.setCheckError(new Error('request timeout'))
+    await controller.check({ manual: false })
+    expect(scheduled).toHaveLength(1)
+
+    fake.setCheckError(null)
+    fake.setCheckResult({ isUpdateAvailable: false, updateInfo: { version: '0.3.1' } })
+    await controller.check({ manual: true })
+    expect(scheduled[0].cancelled).toBe(true)
+    expect(fake.calls.check).toBe(2)
+    expect(controller.getSnapshot().status).toBe('idle')
+  })
+
+  it('下载校验失败清理未完成缓存并退避,用户主动重试立即穿透', async () => {
+    const { controller, fake, scheduled, cleanups } = setup({ autoUpdate: true })
+    fake.setDownloadError(new Error('sha512 checksum mismatch'))
+    await controller.check({ manual: false })
+    await vi.waitFor(() => expect(scheduled.length).toBe(1))
+    expect(scheduled[0].delay).toBe(30_000)
+    expect(cleanups).toEqual(['checksum-failed'])
+    expect(controller.getSnapshot()).toMatchObject({ status: 'error', availableVersion: '0.4.0' })
+
+    controller.retryDownload()
+    expect(scheduled[0].cancelled).toBe(true)
+    await vi.waitFor(() => expect(fake.calls.download).toBe(2))
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe('downloaded'))
+  })
+
+  it('取消下载会清理未完成缓存且不进入安装', async () => {
+    const { controller, fake, events, cleanups } = setup()
+    await controller.check({ manual: false })
+    fake.setDownloadCancelled(true)
+    controller.choose('once')
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(expect.objectContaining({ type: 'download-canceled' }))
+    )
+    expect(cleanups).toEqual(['download-canceled'])
+    expect(fake.calls.quitAndInstall).toBe(0)
+    expect(controller.getSnapshot().status).toBe('available')
+  })
+
+  it('离线时不发后台请求并保持可读状态,恢复后遵守自动检查偏好', async () => {
+    const enabled = setup({ autoCheck: true, online: false })
+    await enabled.controller.check({ manual: false })
+    expect(enabled.fake.calls.check).toBe(0)
+    expect(enabled.controller.getSnapshot()).toMatchObject({ status: 'offline', offline: true })
+    expect(enabled.events).toContainEqual(
+      expect.objectContaining({ type: 'offline', manual: false })
+    )
+    expect(enabled.scheduled).toEqual([])
+
+    enabled.setOnline(true)
+    enabled.controller.handleNetworkChange(true)
+    await vi.waitFor(() => expect(enabled.fake.calls.check).toBe(1))
+    expect(enabled.events).toContainEqual(
+      expect.objectContaining({ type: 'network-restored' })
+    )
+    expect(enabled.controller.getSnapshot().status).toBe('available')
+
+    const disabled = setup({ autoCheck: false, online: false })
+    await disabled.controller.check({ manual: false })
+    expect(disabled.fake.calls.check).toBe(0)
+    disabled.setOnline(true)
+    disabled.controller.handleNetworkChange(true)
+    await flush()
+    expect(disabled.fake.calls.check).toBe(0)
+    expect(disabled.controller.getSnapshot().status).toBe('idle')
+
+    await disabled.controller.check({ manual: true })
+    expect(disabled.fake.calls.check).toBe(1)
+  })
+
+  it('手动检查在离线时返回离线状态且不请求网络', async () => {
+    const { controller, fake, events } = setup({ online: false })
+    await controller.check({ manual: true })
+    expect(fake.calls.check).toBe(0)
+    expect(events).toContainEqual(expect.objectContaining({ type: 'offline', manual: true }))
+    expect(controller.getSnapshot()).toMatchObject({ status: 'offline', offline: true })
+  })
+
+  it('元数据缺字段/版本未递增/当前平台无包时回退手动下载且不安装', async () => {
+    const file = { url: 'mdEdit-0.4.0-win-x64.exe', sha512: 'test-sha512' }
+    const cases: Array<{ info: unknown; reason: string }> = [
+      { info: { version: '0.4.0' }, reason: '缺少' },
+      { info: { version: '0.3.1', files: [file] }, reason: '未递增' },
+      {
+        info: { version: '0.4.0', files: [{ url: 'mdEdit-0.4.0-linux-x64.AppImage', sha512: 'x' }] },
+        reason: '当前平台'
+      }
+    ]
+    for (const item of cases) {
+      const { controller, fake, events } = setup({ platform: 'win32' })
+      fake.setCheckResult({
+        isUpdateAvailable: true,
+        updateInfo: item.info as { version: string; releaseNotes?: unknown }
+      })
+      await controller.check({ manual: true })
+      expect(fake.calls.download).toBe(0)
+      expect(fake.calls.quitAndInstall).toBe(0)
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'metadata-fallback',
+          manual: true,
+          reason: expect.stringContaining(item.reason)
+        })
+      )
+      expect(controller.getSnapshot()).toMatchObject({
+        status: 'error',
+        availableVersion: null
+      })
+    }
+  })
+
+  it('electron-updater 抛出元数据异常时回退手动下载并给出可读原因', async () => {
+    const cases: Array<{ code: string; reason: string }> = [
+      { code: 'ERR_UPDATER_INVALID_UPDATE_INFO', reason: '格式异常' },
+      { code: 'ERR_UPDATER_INVALID_VERSION', reason: '版本号格式异常' },
+      { code: 'ERR_UPDATER_NO_FILES_PROVIDED', reason: '缺少安装包信息' },
+      { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND', reason: '缺少必要的发布文件' }
+    ]
+    for (const item of cases) {
+      const { controller, fake, events } = setup()
+      fake.setCheckError(Object.assign(new Error('metadata invalid'), { code: item.code }))
+      await controller.check({ manual: true })
+      expect(fake.calls.download).toBe(0)
+      expect(fake.calls.quitAndInstall).toBe(0)
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'metadata-fallback',
+          manual: true,
+          reason: expect.stringContaining(item.reason)
+        })
+      )
+      expect(controller.getSnapshot()).toMatchObject({
+        status: 'error',
+        availableVersion: null
+      })
+    }
+  })
+
+  it('Release 标签已更新但元数据版本未递增时回退手动下载', async () => {
+    const { controller, fake, events } = setup({ platform: 'win32' })
+    fake.setCheckResult({
+      isUpdateAvailable: false,
+      updateInfo: {
+        version: '0.3.1',
+        tag: 'v0.4.0',
+        files: [{ url: 'mdEdit-0.4.0-win-x64.exe', sha512: 'test-sha512' }]
+      }
+    })
+    await controller.check({ manual: true })
+    expect(fake.calls.download).toBe(0)
+    expect(fake.calls.quitAndInstall).toBe(0)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'metadata-fallback',
+        manual: true,
+        reason: expect.stringContaining('未递增')
+      })
+    )
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'error',
+      availableVersion: null
+    })
+  })
+
+  it('离线不会清空已发现的可下载版本,恢复后保持可继续下载', async () => {
+    const { controller, events, setOnline } = setup()
+    await controller.check({ manual: false })
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'available',
+      availableVersion: '0.4.0',
+      offline: false
+    })
+
+    setOnline(false)
+    controller.handleNetworkChange(false)
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'available',
+      availableVersion: '0.4.0',
+      offline: true
+    })
+
+    setOnline(true)
+    controller.handleNetworkChange(true)
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'available',
+      availableVersion: '0.4.0',
+      offline: false
+    })
+    expect(events).toContainEqual(expect.objectContaining({ type: 'network-restored' }))
   })
 })

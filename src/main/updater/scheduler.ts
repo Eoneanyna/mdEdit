@@ -5,7 +5,10 @@ export interface UpdateScheduler {
   stop: () => void
 }
 
-/** 定时器只产生节拍;检查入口在 controller 内去重,手动检查可随时穿透。 */
+/**
+ * 定时器只产生节拍;检查入口在 controller 内去重,手动检查可随时穿透。
+ * 失败退避由 controller 统一安排,避免定时器与重试各排一次请求。
+ */
 export function createUpdateScheduler(
   run: () => void | Promise<void>,
   intervalMs: number = UPDATE_CHECK_INTERVAL_MS

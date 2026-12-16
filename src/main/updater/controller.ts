@@ -1,13 +1,23 @@
 import type {
   AutoUpdateSnapshot,
+  UpdateMetadataValidation,
   UpdaterChoice,
   UpdaterEvent,
   UpdaterStatus
 } from '@shared/update'
-import { compareVersions, extractReleaseNotes, parseVersion } from '@shared/update'
+import {
+  compareVersions,
+  extractReleaseNotes,
+  isReleaseTagNewerThanVersion,
+  parseVersion,
+  UPDATE_METADATA_FALLBACK_REASON,
+  UPDATE_VERSION_NOT_INCREASED_REASON,
+  validateUpdateMetadata as defaultMetadataValidator
+} from '@shared/update'
+import { updateRetryDelayMs } from '@shared/update-schedule'
 import { CancellationToken } from 'builder-util-runtime'
 import type { UpdaterAdapter, UpdaterEventHandlers } from './adapter'
-import { readableUpdaterError, type UpdaterErrorStage } from './errors'
+import { metadataFallbackReason, readableUpdaterError, type UpdaterErrorStage } from './errors'
 
 export interface UpdaterPreferences {
   getAutoUpdate(): boolean
@@ -23,11 +33,20 @@ export interface UpdaterPreferences {
 export interface UpdaterControllerOptions {
   createAdapter: () => UpdaterAdapter
   isSupported: () => boolean
+  /** 离线时不发起后台请求,但状态与手动检查结果仍可读。 */
+  isOnline?: () => boolean
+  /** 校验更新元数据(缺字段/版本未递增/平台无包);默认按最小字段检查。 */
+  validateMetadata?: (info: unknown, currentVersion: string) => UpdateMetadataValidation
   currentVersion: () => string
   preferences: UpdaterPreferences
   emitEvent: (event: UpdaterEvent) => void
   confirmClose: (detail: string) => Promise<boolean>
   stopRag: () => Promise<void>
+  /** 下载失败/校验失败/取消后清理未完成缓存。 */
+  cleanupDownload?: (reason: 'download-failed' | 'checksum-failed' | 'download-canceled') => void
+  retryDelayMs?: (failureCount: number) => number
+  scheduleRetry?: (run: () => void, delayMs: number) => () => void
+  paths?: () => { cache: string; log: string }
 }
 
 export interface UpdaterController {
@@ -43,12 +62,25 @@ export interface UpdaterController {
   installNow: () => Promise<'installing' | 'canceled'>
   installOnQuit: () => void
   handleBeforeQuit: (event: { preventDefault(): void }) => void
+  handleNetworkChange: (online: boolean) => void
   getSnapshot: () => AutoUpdateSnapshot
   replaceAdapter: (adapter: UpdaterAdapter) => void
+  dispose: () => void
 }
 
 const INSTALL_DETAIL = '安装更新前是否保存这些修改?'
 const QUIT_INSTALL_DETAIL = '退出并安装更新前是否保存这些修改?'
+const OFFLINE_MESSAGE = '当前离线,已保留当前版本;联网后会自动检查更新'
+
+function offlineMessage(): string {
+  return OFFLINE_MESSAGE
+}
+
+function defaultScheduleRetry(run: () => void, delayMs: number): () => void {
+  const timer = setTimeout(run, delayMs)
+  timer.unref?.()
+  return () => clearTimeout(timer)
+}
 
 export function createUpdaterController(options: UpdaterControllerOptions): UpdaterController {
   let status: UpdaterStatus = 'idle'
@@ -66,6 +98,15 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
   let installFailureReported = false
   let adapter: UpdaterAdapter | null = null
   let unsubscribe: (() => void) | null = null
+  let metadataValidator:
+    | ((info: unknown, currentVersion: string) => UpdateMetadataValidation)
+    | null = null
+  let reportedOnline: boolean | null = null
+  let checkFailureCount = 0
+  let downloadFailureCount = 0
+  let retryTimerCancel: (() => void) | null = null
+  let retryKind: 'check' | 'download' | null = null
+  let downloadManual = false
 
   function preferencesSnapshot() {
     return {
@@ -74,6 +115,44 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
       installOnQuit: options.preferences.getAutoInstallOnQuit(),
       skippedVersion: options.preferences.getSkippedUpdateVersion()
     }
+  }
+
+  function isOnline(): boolean {
+    return reportedOnline ?? options.isOnline?.() ?? true
+  }
+
+  function clearRetry(kind?: 'check' | 'download'): void {
+    if (kind && retryKind !== kind) return
+    retryTimerCancel?.()
+    retryTimerCancel = null
+    retryKind = null
+  }
+
+  function scheduleRetry(kind: 'check' | 'download', attempt: number): void {
+    clearRetry()
+    if (kind === 'check' && !options.preferences.getAutoCheckUpdate()) return
+    if (kind === 'download' && !options.preferences.getAutoUpdate()) return
+    if (kind === 'download' && !isOnline()) return
+    const delay = (options.retryDelayMs ?? updateRetryDelayMs)(attempt)
+    const schedule = options.scheduleRetry ?? defaultScheduleRetry
+    retryKind = kind
+    retryTimerCancel = schedule(() => {
+      retryTimerCancel = null
+      retryKind = null
+      if (kind === 'check') {
+        if (!options.preferences.getAutoCheckUpdate()) return
+        if (installing || status === 'installing' || status === 'checking' || status === 'downloading' || status === 'downloaded' || status === 'available') {
+          return
+        }
+        void check({ manual: false })
+        return
+      }
+      if (!options.preferences.getAutoUpdate()) return
+      if (!availableVersion || installing || status === 'installing' || status === 'downloading' || status === 'downloaded') {
+        return
+      }
+      void startDownload(false)
+    }, delay)
   }
 
   function shouldSuppressSkippedVersion(manual: boolean, version: string): boolean {
@@ -116,11 +195,30 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     lastError = null
     lastErrorStage = null
     status = 'available'
+    checkFailureCount = 0
+    clearRetry('check')
     const autoUpdate = options.preferences.getAutoUpdate()
     emitAvailable(manual, version)
     if (autoUpdate) {
-      void startDownload()
+      void startDownload(false)
     }
+  }
+
+  function emitMetadataFallback(manual: boolean, reason: string): void {
+    status = 'error'
+    availableVersion = null
+    releaseNotes = null
+    lastError = reason
+    lastErrorStage = 'check'
+    checkFailureCount += 1
+    options.emitEvent({
+      type: 'metadata-fallback',
+      manual,
+      reason,
+      preferences: preferencesSnapshot()
+    })
+    if (!manual) scheduleRetry('check', checkFailureCount)
+    else clearRetry('check')
   }
 
   function handleUpToDate(latestVersion: string, manual: boolean): void {
@@ -128,6 +226,8 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     availableVersion = null
     lastError = null
     lastErrorStage = null
+    checkFailureCount = 0
+    clearRetry('check')
     options.emitEvent({
       type: 'up-to-date',
       manual,
@@ -142,10 +242,27 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     availableVersion = null
     lastError = readableUpdaterError(error, 'check')
     lastErrorStage = 'check'
+    checkFailureCount += 1
     options.emitEvent({
       type: 'check-failed',
       manual,
       error: lastError,
+      preferences: preferencesSnapshot()
+    })
+    if (!manual) scheduleRetry('check', checkFailureCount)
+    else clearRetry('check')
+  }
+
+  function handleOffline(manual: boolean): void {
+    checkedOnce = true
+    status = 'offline'
+    availableVersion = null
+    lastError = offlineMessage()
+    lastErrorStage = 'check'
+    clearRetry('check')
+    options.emitEvent({
+      type: 'offline',
+      manual,
       preferences: preferencesSnapshot()
     })
   }
@@ -172,7 +289,9 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     releaseNotes = notes
     lastError = null
     lastErrorStage = null
-    quitInstallArmed = false
+    downloadFailureCount = 0
+    clearRetry('download')
+    quitInstallArmed = options.preferences.getAutoInstallOnQuit()
     options.emitEvent({ type: 'downloaded', version, preferences: preferencesSnapshot() })
   }
 
@@ -181,6 +300,9 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     if (current.isCancellationError(error)) {
       status = 'available'
       quitInstallArmed = false
+      downloadFailureCount = 0
+      clearRetry('download')
+      options.cleanupDownload?.('download-canceled')
       options.emitEvent({ type: 'download-canceled', preferences: preferencesSnapshot() })
       return
     }
@@ -188,12 +310,21 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     lastError = readableUpdaterError(error, 'download')
     lastErrorStage = 'download'
     quitInstallArmed = false
+    const message = error instanceof Error ? error.message : String(error ?? '')
+    if (/checksum|sha512|integrity/i.test(message)) {
+      options.cleanupDownload?.('checksum-failed')
+    } else {
+      options.cleanupDownload?.('download-failed')
+    }
     options.emitEvent({
       type: 'download-failed',
       version: availableVersion,
       error: lastError,
+      manual: downloadManual,
       preferences: preferencesSnapshot()
     })
+    downloadFailureCount += 1
+    if (isOnline()) scheduleRetry('download', downloadFailureCount)
   }
 
   function reportInstallFailure(error: unknown): void {
@@ -220,11 +351,17 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     return {
       onUpdateAvailable: (info) => {
         if (status === 'checking') {
-          handleAvailable(info.version, manualCheck, info.releaseNotes)
+          handleAvailableInfo(info, manualCheck)
         }
       },
       onUpdateNotAvailable: (info) => {
-        if (status === 'checking') handleUpToDate(info.version, manualCheck)
+        if (status !== 'checking') return
+        const releaseTag = (info as Record<string, unknown> | null | undefined)?.tag
+        if (isReleaseTagNewerThanVersion(releaseTag, options.currentVersion())) {
+          emitMetadataFallback(manualCheck, UPDATE_VERSION_NOT_INCREASED_REASON)
+          return
+        }
+        handleUpToDate(info.version, manualCheck)
       },
       onDownloadProgress: (info) => {
         if (status !== 'downloading') return
@@ -238,8 +375,18 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
         if (status === 'downloading') handleDownloaded(info.version)
       },
       onError: (error) => {
-        if (status === 'checking') handleCheckFailed(error, manualCheck)
-        else if (status === 'downloading') handleDownloadFailed(error)
+        if (status === 'checking') {
+          if (!isOnline()) {
+            handleOffline(manualCheck)
+            return
+          }
+          const metadataReason = metadataFallbackReason(error)
+          if (metadataReason) {
+            emitMetadataFallback(manualCheck, metadataReason)
+            return
+          }
+          handleCheckFailed(error, manualCheck)
+        } else if (status === 'downloading') handleDownloadFailed(error)
         else if (status === 'installing') failActiveInstall(error)
       }
     }
@@ -250,6 +397,7 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     adapter = next
     adapter.autoDownload = false
     adapter.autoInstallOnAppQuit = false
+    metadataValidator = next.validateUpdaterMetadata ?? null
     unsubscribe = next.subscribe(handlerSet())
     return next
   }
@@ -258,10 +406,29 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     return adapter ?? attachAdapter(options.createAdapter())
   }
 
-  async function startDownload(): Promise<void> {
+  function validate(info: unknown, currentVersion: string): UpdateMetadataValidation {
+    const validator = metadataValidator ?? options.validateMetadata ?? defaultMetadataValidator
+    return validator(info, currentVersion)
+  }
+
+  function handleAvailableInfo(
+    info: { version?: string; releaseNotes?: unknown },
+    manual: boolean
+  ): void {
+    const check = validate(info, options.currentVersion())
+    if (!check.valid) {
+      emitMetadataFallback(manual, check.reason ?? UPDATE_METADATA_FALLBACK_REASON)
+      return
+    }
+    handleAvailable(info.version!, manual, info.releaseNotes)
+  }
+
+  async function startDownload(manual: boolean): Promise<void> {
     const version = availableVersion
     if (!version) return
     const current = ensureAdapter()
+    clearRetry('download')
+    downloadManual = manual
     status = 'downloading'
     lastError = null
     lastErrorStage = null
@@ -283,6 +450,12 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
   async function check(input: { manual: boolean }): Promise<void> {
     if (!options.isSupported()) return
     const manual = input.manual
+
+    if (!isOnline() && !manual) {
+      handleOffline(false)
+      return
+    }
+    if (!manual && retryKind === 'check' && retryTimerCancel) return
 
     if (!manual && checkedOnce && !options.preferences.getAutoCheckUpdate()) return
 
@@ -325,8 +498,14 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
       }
       return
     }
+    if (!isOnline()) {
+      checkedOnce = true
+      handleOffline(manual)
+      return
+    }
 
     const token = ++checkToken
+    if (manual) clearRetry('check')
     checkedOnce = true
     manualCheck = manual
     status = 'checking'
@@ -339,20 +518,45 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     try {
       const result = await current.checkForUpdates()
       if (token !== checkToken || status !== 'checking') return
-      const version = result?.updateInfo?.version
-      if (result?.isUpdateAvailable && version) {
+      if (!result) {
+        handleCheckFailed(new Error('updater unavailable'), manualCheck)
+        return
+      }
+      const info = result.updateInfo
+      const version = typeof info?.version === 'string' ? info.version : ''
+      if (result.isUpdateAvailable) {
+        const validation = validate(info, options.currentVersion())
+        if (!validation.valid) {
+          emitMetadataFallback(
+            manualCheck,
+            validation.reason ?? UPDATE_METADATA_FALLBACK_REASON
+          )
+          return
+        }
         if (shouldSuppressSkippedVersion(manualCheck, version)) {
           handleUpToDate(version, manualCheck)
           return
         }
-        handleAvailable(version, manualCheck)
-      } else if (result) {
-        handleUpToDate(version ?? options.currentVersion(), manualCheck)
-      } else {
-        handleCheckFailed(new Error('updater unavailable'), manualCheck)
+        handleAvailable(version, manualCheck, info.releaseNotes)
+        return
       }
+      const releaseTag = (info as Record<string, unknown> | null | undefined)?.tag
+      if (isReleaseTagNewerThanVersion(releaseTag, options.currentVersion())) {
+        emitMetadataFallback(manualCheck, UPDATE_VERSION_NOT_INCREASED_REASON)
+        return
+      }
+      handleUpToDate(version || options.currentVersion(), manualCheck)
     } catch (error) {
       if (token !== checkToken || status !== 'checking') return
+      if (!isOnline()) {
+        handleOffline(manualCheck)
+        return
+      }
+      const metadataReason = metadataFallbackReason(error)
+      if (metadataReason) {
+        emitMetadataFallback(manualCheck, metadataReason)
+        return
+      }
       handleCheckFailed(error, manualCheck)
     }
   }
@@ -360,6 +564,8 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
   function choose(choice: UpdaterChoice): void {
     if (!availableVersion) return
     if (choice === 'later') {
+      if (options.preferences.getAutoUpdate()) options.preferences.setAutoUpdate(false)
+      clearRetry('download')
       if (status === 'available') {
         status = 'idle'
         availableVersion = null
@@ -375,7 +581,7 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
         options.preferences.setAutoCheckUpdate(true)
       }
     }
-    void startDownload()
+    void startDownload(true)
   }
 
   function cancelDownload(): void {
@@ -398,6 +604,8 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
   function setAutoCheckUpdate(enabled: boolean): void {
     options.preferences.setAutoCheckUpdate(enabled)
     if (!enabled) options.preferences.setAutoUpdate(false)
+    if (!enabled) clearRetry('check')
+    if (enabled && checkFailureCount > 0) scheduleRetry('check', checkFailureCount)
     options.emitEvent({ type: 'preferences-changed', preferences: preferencesSnapshot() })
   }
 
@@ -405,6 +613,8 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     options.preferences.setAutoInstallOnQuit(enabled)
     if (enabled && status === 'downloaded') quitInstallArmed = true
     if (!enabled) quitInstallArmed = false
+    if (!enabled) clearRetry('download')
+    if (enabled && downloadFailureCount > 0) scheduleRetry('download', downloadFailureCount)
     options.emitEvent({ type: 'preferences-changed', preferences: preferencesSnapshot() })
   }
 
@@ -418,7 +628,8 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
       return
     }
     if (status !== 'error' || !availableVersion || lastErrorStage !== 'download') return
-    void startDownload()
+    clearRetry('download')
+    void startDownload(true)
   }
 
   async function installNow(): Promise<'installing' | 'canceled'> {
@@ -490,12 +701,15 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
 
   function getSnapshot(): AutoUpdateSnapshot {
     const preferences = preferencesSnapshot()
+    const paths = options.paths?.() ?? { cache: '', log: '' }
     return {
       status,
       currentVersion: options.currentVersion(),
       availableVersion,
       releaseNotes,
       error: lastError,
+      offline: !isOnline() || status === 'offline',
+      paths,
       preferences: {
         ...preferences,
         installOnQuit: preferences.installOnQuit || quitInstallArmed
@@ -505,6 +719,50 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
 
   function replaceAdapter(next: UpdaterAdapter): void {
     attachAdapter(next)
+  }
+
+  function handleNetworkChange(online: boolean): void {
+    const wasOnline = reportedOnline
+    reportedOnline = online
+    if (!online) {
+      clearRetry()
+      if (
+        !installing &&
+        status !== 'installing' &&
+        status !== 'downloaded' &&
+        status !== 'available' &&
+        status !== 'downloading'
+      ) {
+        handleOffline(false)
+      }
+      return
+    }
+    if (wasOnline === false || status === 'offline') {
+      clearRetry()
+      options.emitEvent({
+        type: 'network-restored',
+        preferences: preferencesSnapshot()
+      })
+      if (!options.preferences.getAutoCheckUpdate()) {
+        if (status === 'offline') {
+          status = 'idle'
+          lastError = null
+          lastErrorStage = null
+        }
+        return
+      }
+      if (status === 'offline' || status === 'error') {
+        void check({ manual: false })
+      } else if (status === 'available' && availableVersion && options.preferences.getAutoUpdate()) {
+        void startDownload(false)
+      }
+    }
+  }
+
+  function dispose(): void {
+    clearRetry()
+    unsubscribe?.()
+    unsubscribe = null
   }
 
   return {
@@ -520,7 +778,9 @@ export function createUpdaterController(options: UpdaterControllerOptions): Upda
     installNow,
     installOnQuit,
     handleBeforeQuit,
+    handleNetworkChange,
     getSnapshot,
-    replaceAdapter
+    replaceAdapter,
+    dispose
   }
 }

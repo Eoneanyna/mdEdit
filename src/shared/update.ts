@@ -139,6 +139,7 @@ export type UpdaterStatus =
   | 'available'
   | 'downloading'
   | 'downloaded'
+  | 'offline'
   | 'error'
   | 'installing'
 
@@ -155,6 +156,11 @@ export interface AutoUpdateSnapshot {
   availableVersion: string | null
   releaseNotes: string | null
   error: string | null
+  offline: boolean
+  paths: {
+    cache: string
+    log: string
+  }
   preferences: UpdaterPreferencesSnapshot
 }
 
@@ -181,12 +187,21 @@ export type UpdaterEvent =
       releaseNotes: string | null
       preferences: UpdaterPreferencesSnapshot
     }
+  | { type: 'offline'; manual: boolean; preferences: UpdaterPreferencesSnapshot }
+  | {
+      type: 'metadata-fallback'
+      manual: boolean
+      reason: string
+      preferences: UpdaterPreferencesSnapshot
+    }
+  | { type: 'network-restored'; preferences: UpdaterPreferencesSnapshot }
   | { type: 'downloaded'; version: string; preferences: UpdaterPreferencesSnapshot }
   | { type: 'download-progress'; version: string | null; percent: number }
   | {
       type: 'download-failed'
       version: string | null
       error: string
+      manual?: boolean
       preferences: UpdaterPreferencesSnapshot
     }
   | { type: 'download-canceled'; preferences: UpdaterPreferencesSnapshot }
@@ -194,6 +209,129 @@ export type UpdaterEvent =
   | { type: 'installing'; preferences: UpdaterPreferencesSnapshot }
   | { type: 'install-canceled'; preferences: UpdaterPreferencesSnapshot }
   | { type: 'install-failed'; error: string; preferences: UpdaterPreferencesSnapshot }
+
+export interface UpdateMetadataValidation {
+  valid: boolean
+  reason: string | null
+  code?: 'malformed' | 'missing-field' | 'version-not-increased' | 'no-platform-package'
+}
+
+export const UPDATE_METADATA_FALLBACK_REASON = '更新信息异常,请前往下载页手动安装'
+export const UPDATE_VERSION_NOT_INCREASED_REASON = '更新版本号未递增,已回退到手动下载'
+
+function metadataFailure(
+  code: NonNullable<UpdateMetadataValidation['code']>,
+  reason: string
+): UpdateMetadataValidation {
+  return { valid: false, reason, code }
+}
+
+function normalizeMetadataPlatform(platform: unknown): string {
+  if (platform === 'win32' || platform === 'linux' || platform === 'darwin') return platform
+  return String(platform ?? '').toLowerCase()
+}
+
+function matchesPlatformFile(url: string, platform: unknown): boolean {
+  const lower = url.split(/[?#]/)[0].toLowerCase()
+  const normalized = normalizeMetadataPlatform(platform)
+  if (normalized === 'win32') return lower.endsWith('.exe')
+  if (normalized === 'linux') return lower.endsWith('.appimage')
+  if (normalized === 'darwin') return lower.endsWith('.zip')
+  if (normalized) return false
+  return ['.exe', '.appimage', '.zip'].some((suffix) => lower.endsWith(suffix))
+}
+
+/**
+ * 校验 electron-updater 返回的更新元数据。
+ * 缺字段、版本格式异常、版本未递增或当前平台没有安装包时返回可读原因,
+ * 由主进程回退到现有手动下载页,避免崩溃或误安装。
+ */
+export function validateUpdateMetadata(
+  updateInfo: unknown,
+  currentVersion: string,
+  platform?: string
+): UpdateMetadataValidation {
+  if (!updateInfo || typeof updateInfo !== 'object' || Array.isArray(updateInfo)) {
+    return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+  }
+  const payload = updateInfo as Record<string, unknown>
+  if (!('version' in payload) || payload.version === null || payload.version === undefined) {
+    return metadataFailure('missing-field', UPDATE_METADATA_FALLBACK_REASON)
+  }
+  if (typeof payload.version !== 'string' || !payload.version.trim()) {
+    return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+  }
+  const version = payload.version.trim()
+  if (!parseVersion(version)) {
+    return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+  }
+  if (!parseVersion(currentVersion)) {
+    return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+  }
+  if (compareVersions(version, currentVersion) <= 0) {
+    return metadataFailure('version-not-increased', UPDATE_VERSION_NOT_INCREASED_REASON)
+  }
+
+  if (!('files' in payload) || payload.files === undefined || payload.files === null) {
+    return metadataFailure('missing-field', '更新元数据缺少安装包信息,已回退到手动下载')
+  }
+  if (!Array.isArray(payload.files)) {
+    return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+  }
+  if (payload.files.length === 0) {
+    return metadataFailure('no-platform-package', '当前平台没有可用的更新包,已回退到手动下载')
+  }
+
+  const files: Array<{ url: string; sha512: string }> = []
+  for (const rawFile of payload.files) {
+    if (!rawFile || typeof rawFile !== 'object' || Array.isArray(rawFile)) {
+      return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+    }
+    const file = rawFile as Record<string, unknown>
+    if (!('url' in file) || !('sha512' in file)) {
+      return metadataFailure('missing-field', '更新元数据缺少安装包字段,已回退到手动下载')
+    }
+    if (typeof file.url !== 'string' || typeof file.sha512 !== 'string') {
+      return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+    }
+    const url = file.url.trim()
+    const sha512 = file.sha512.trim()
+    if (!url || !sha512) {
+      return metadataFailure('missing-field', '更新元数据缺少安装包字段,已回退到手动下载')
+    }
+    if (url.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) {
+      try {
+        const parsed = new URL(url)
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+        }
+      } catch {
+        return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+      }
+    }
+    if (file.size !== undefined && (typeof file.size !== 'number' || !Number.isFinite(file.size) || file.size <= 0)) {
+      return metadataFailure('malformed', UPDATE_METADATA_FALLBACK_REASON)
+    }
+    files.push({ url, sha512 })
+  }
+
+  if (!files.some((file) => matchesPlatformFile(file.url, platform))) {
+    return metadataFailure('no-platform-package', '当前平台没有可用的更新包,已回退到手动下载')
+  }
+  return { valid: true, reason: null }
+}
+
+/** GitHub Release 标签已指向更高版本,但 latest.yml 里的版本号没有递增。 */
+export function isReleaseTagNewerThanVersion(tag: unknown, currentVersion: string): boolean {
+  if (typeof tag !== 'string') return false
+  const normalized = tag.trim().replace(/^[vV]/, '')
+  if (!normalized || !parseVersion(normalized) || !parseVersion(currentVersion)) return false
+  try {
+    return compareVersions(normalized, currentVersion) > 0
+  } catch {
+    return false
+  }
+}
 
 /** 提取发布说明,只保留纯文本;渲染层必须用 textContent 展示。 */
 export function extractReleaseNotes(source: unknown): string | null {

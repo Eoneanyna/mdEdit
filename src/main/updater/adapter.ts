@@ -1,9 +1,11 @@
 import { autoUpdater } from 'electron-updater'
 import { CancellationError, CancellationToken, type ProgressInfo } from 'builder-util-runtime'
+import type { UpdateMetadataValidation } from '@shared/update'
 
 export interface UpdaterVersionInfo {
   version: string
   releaseNotes?: unknown
+  [key: string]: unknown
 }
 
 export interface UpdaterCheckOutcome {
@@ -33,6 +35,11 @@ export interface UpdaterAdapter {
   /** 返回 false 表示安装未启动;electron-updater 会通过 error 事件报告失败 */
   quitAndInstall(): boolean
   subscribe(handlers: UpdaterEventHandlers): () => void
+  /** 可选:供测试桩注入元数据校验;真实适配器使用共享校验。 */
+  validateUpdaterMetadata?: (
+    info: unknown,
+    currentVersion: string
+  ) => UpdateMetadataValidation
 }
 
 export function createElectronUpdaterAdapter(): UpdaterAdapter {
@@ -62,16 +69,11 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
       if (!result) return null
       return {
         isUpdateAvailable: result.isUpdateAvailable,
-        updateInfo: {
-          version: result.updateInfo.version,
-          releaseNotes: result.updateInfo.releaseNotes
-        }
+        updateInfo: result.updateInfo as unknown as UpdaterVersionInfo
       }
     },
     async downloadUpdate(cancellationToken?: CancellationToken): Promise<unknown> {
-      return autoUpdater.downloadUpdate(cancellationToken).catch((error: unknown) => {
-        if (error instanceof CancellationError) throw error
-      })
+      return autoUpdater.downloadUpdate(cancellationToken)
     },
     isCancellationError(error: unknown): boolean {
       return error instanceof CancellationError
@@ -91,7 +93,7 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
     subscribe(handlers: UpdaterEventHandlers): () => void {
       const onChecking = (): void => handlers.onChecking?.()
       const onUpdateAvailable = (info: { version: string }): void =>
-        handlers.onUpdateAvailable?.({ version: info.version })
+        handlers.onUpdateAvailable?.(info as unknown as UpdaterVersionInfo)
       const onUpdateNotAvailable = (info: { version: string }): void =>
         handlers.onUpdateNotAvailable?.({ version: info.version })
       const onDownloadProgress = (info: ProgressInfo): void => {
@@ -121,7 +123,7 @@ export function createElectronUpdaterAdapter(): UpdaterAdapter {
         autoUpdater.removeListener('checking-for-update', onChecking)
         autoUpdater.removeListener('update-available', onUpdateAvailable)
         autoUpdater.removeListener('update-not-available', onUpdateNotAvailable)
-      autoUpdater.removeListener('download-progress', onDownloadProgress)
+        autoUpdater.removeListener('download-progress', onDownloadProgress)
         autoUpdater.removeListener('update-downloaded', onUpdateDownloaded)
         autoUpdater.removeListener('error', onError)
       }
