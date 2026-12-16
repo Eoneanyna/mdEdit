@@ -19,6 +19,7 @@
 - `window.ts`：创建主窗口、加载 renderer、挂载关窗保护与外部链接拦截。
 - `menu.ts`：应用菜单；「帮助 → 检查更新…」通过 `menu:check-update` 发给渲染进程。
 - `store.ts`：读写 `userData/settings.json`；默认值集中在 `DEFAULTS`，AI 密钥走 `safeStorage`。
+- `updater/`：阶段一更新器状态机、平台门控、平台适配器、启动延迟检查；阶段二新增单飞定时器 `scheduler.ts` 与 `ipc/update-settings.ts` 偏好/跳过/取消入口。
 - `update-checker.ts`：现有 GitHub Releases API 检查器，返回 `Result<UpdateCheckResult>`。
 - `app-version.ts`：打包后读 `app.getVersion()`，开发态回退 `package.json`。
 - `ipc/`：按领域注册 IPC；`ipc/guard.ts` 把异常收敛为 `Result`；`ipc/close-guard.ts` 处理未保存关闭确认。
@@ -45,6 +46,7 @@
 
 - `ipc.ts`：`MenuChannel`、`RendererApi`、文件/阅读进度/AI 类型、`Result<T>`、`TEST_HOOKS_FLAG`。
 - `update.ts`：GitHub Releases 常量、语义版本解析/比较、Release 解析与更新判断。
+- `update-schedule.ts`：集中定义后台更新检查周期，避免周期常量散落。
 
 ## 可复用项
 
@@ -55,6 +57,7 @@
 - 版本处理：`src/shared/update.ts` 的 `parseVersion`、`compareVersions`、`evaluateRelease`。
 - 保存保护：`src/main/ipc/close-guard.ts` 与渲染层 `tab-manager.closeAllForWindow`、`file-actions.save`。
 - RAG 生命周期：`src/main/ai/rag-process.ts` 的 `stopRagProcess()`；退出安装前必须调用。
+- 更新状态机：复用 `updater/controller.ts` 的检查、下载、取消、重试、安装与偏好快照；自动检查固定周期来自 `update-schedule.ts`。
 - AI IPC 模式：`src/main/ipc/ai.ts` 的 `event.sender.send` 推送 + `preload.subscribe` 订阅。
 - 自动化：`e2e/helpers.ts` 的 `launchApp`/`makeWorkspace`/`delay`，主进程可用 `app.evaluate` 注入桩。
 

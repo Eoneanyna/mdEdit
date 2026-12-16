@@ -24,9 +24,14 @@ interface UpdaterState {
   status: string
   currentVersion: string
   availableVersion: string | null
+  releaseNotes: string | null
   error: string | null
-  autoUpdate: boolean
-  installOnQuit: boolean
+  preferences: {
+    autoCheck: boolean
+    autoDownload: boolean
+    installOnQuit: boolean
+    skippedVersion: string | null
+  }
 }
 
 interface SaveDialogEntry {
@@ -186,6 +191,7 @@ test('启动延迟检查发现新版本:选择前不下载,开启自动更新后
   await expect(dialog).toContainText(newerVersion)
   await expect(dialog).toContainText(currentVersion)
   await expect(dialog.locator('.prompt__btn')).toHaveText([
+    '跳过此版本',
     '暂不更新',
     '仅本次下载',
     '开启自动更新并下载'
@@ -194,7 +200,7 @@ test('启动延迟检查发现新版本:选择前不下载,开启自动更新后
   const beforeChoice = await updaterCalls(app)
   expect(beforeChoice.check).toBeGreaterThanOrEqual(1)
   expect(beforeChoice.download).toBe(0)
-  expect((await updaterState(app)).autoUpdate).toBe(false)
+  expect((await updaterState(app)).preferences.autoDownload).toBe(false)
   expect((await readSettings(app)).autoUpdate).not.toBe(true)
 
   await dialog.getByRole('button', { name: '开启自动更新并下载' }).click()
@@ -202,7 +208,7 @@ test('启动延迟检查发现新版本:选择前不下载,开启自动更新后
   await expect(dialog).toContainText(newerVersion)
   await expect(dialog.locator('.prompt__btn')).toHaveText(['退出时安装', '立即重启安装'])
   await expect.poll(async () => (await updaterCalls(app)).download).toBe(1)
-  expect((await updaterState(app)).autoUpdate).toBe(true)
+  expect((await updaterState(app)).preferences.autoDownload).toBe(true)
   await expect.poll(async () => (await readSettings(app)).autoUpdate).toBe(true)
 })
 
@@ -222,7 +228,7 @@ test('开启自动更新持久化后,重启时新版本直接后台下载', asyn
   await expect(secondDialog).toContainText(newerVersion)
   const calls = await updaterCalls(second.app)
   expect(calls.download).toBe(1)
-  expect((await updaterState(second.app)).autoUpdate).toBe(true)
+  expect((await updaterState(second.app)).preferences.autoDownload).toBe(true)
 })
 
 test('下载校验失败给出可读错误并可重试,仅本次下载不持久化偏好', async () => {
@@ -238,13 +244,13 @@ test('下载校验失败给出可读错误并可重试,仅本次下载不持久�
   await expect(dialog.locator('.prompt__btn')).toHaveText(['重试', '关闭'])
   expect(await win.evaluate(() => document.querySelector('.ProseMirror') !== null)).toBe(true)
   expect((await updaterCalls(app)).download).toBe(1)
-  expect((await updaterState(app)).autoUpdate).toBe(false)
+  expect((await updaterState(app)).preferences.autoDownload).toBe(false)
   expect((await readSettings(app)).autoUpdate).not.toBe(true)
 
   await dialog.getByRole('button', { name: '重试' }).click()
   await expect(dialog).toContainText('更新已下载')
   await expect.poll(async () => (await updaterCalls(app)).download).toBe(2)
-  expect((await updaterState(app)).autoUpdate).toBe(false)
+  expect((await updaterState(app)).preferences.autoDownload).toBe(false)
 })
 
 test('立即重启安装复用未保存保护:选择取消则既不重启也不安装', async () => {
@@ -305,7 +311,7 @@ test('安装失败会回到已下载并提示可重试,重试后可再次安装'
   expect(await updaterState(app)).toMatchObject({
     status: 'downloaded',
     availableVersion: newerVersion,
-    installOnQuit: false
+    preferences: { installOnQuit: false }
   })
   expect((await updaterCalls(app)).quitAndInstall).toBe(1)
 
@@ -340,4 +346,57 @@ test('退出时安装同样拦截未保存文档,确认后先停止 RAG 再安�
   expect(calls.stopRag).toBe(1)
   expect((await updaterState(app)).status).toBe('installing')
   expect(await win.evaluate(() => document.querySelector('.ProseMirror') !== null)).toBe(true)
+})
+
+test('新版本展示纯文本发布说明,取消下载后可重新下载', async () => {
+  const { app, win } = await launchWithUpdater()
+  const dialog = win.locator('.update-dialog')
+  await expect(dialog).toContainText('发布说明预览', { timeout: 10_000 })
+  await expect(dialog.locator('.update-dialog__notes')).toContainText('支持发布说明预览')
+
+  await expect(dialog).toContainText('发现新版本')
+  await app.evaluate(() => {
+    const hooks = (
+      globalThis as unknown as {
+        __mdeditUpdaterTest: { cancelDownload(): void }
+      }
+    ).__mdeditUpdaterTest
+    hooks.cancelDownload()
+  })
+  await dialog.getByRole('button', { name: '仅本次下载' }).click()
+  await expect
+    .poll(async () => (await updaterCalls(app)).events)
+    .toContain('download-progress')
+  await expect(win.locator('#status-hint')).toContainText(/正在下载更新|已取消更新下载/)
+  await expect(win.locator('#status-hint')).toContainText('已取消更新下载')
+  await expect(dialog).toBeHidden()
+  await expect(win.locator('#status-hint')).toContainText('已取消更新下载')
+  expect((await updaterState(app)).status).toBe('available')
+  expect((await updaterCalls(app)).download).toBe(1)
+
+  await clickMenu(app, 'menu:check-update')
+  await expect(dialog).toContainText('发现新版本')
+  await dialog.getByRole('button', { name: '仅本次下载' }).click()
+  await expect(dialog).toContainText('更新已下载')
+  await expect.poll(async () => (await updaterCalls(app)).download).toBe(2)
+})
+
+test('跳过版本持久化并抑制自动提示,手动检查仍重新提示', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'mdedit-e2e-updater-skip-'))
+  const first = await launchWithUpdater({ userData })
+  const dialog = first.win.locator('.update-dialog')
+  await expect(dialog).toContainText(newerVersion, { timeout: 10_000 })
+  await dialog.getByRole('button', { name: '跳过此版本' }).click()
+  await expect(dialog).toBeHidden()
+  await expect.poll(async () => (await updaterState(first.app)).status).toBe('idle')
+  expect((await updaterState(first.app)).preferences.skippedVersion).toBe(newerVersion)
+  await expect.poll(async () => (await readSettings(first.app)).skippedUpdateVersion).toBe(newerVersion)
+  await stopHarness()
+
+  const second = await launchWithUpdater({ userData })
+  await second.win.waitForTimeout(5_000)
+  expect((await updaterState(second.app)).status).not.toBe('available')
+  expect((await updaterCalls(second.app)).download).toBe(0)
+  await clickMenu(second.app, 'menu:check-update')
+  await expect(second.win.locator('.update-dialog')).toContainText(newerVersion)
 })
