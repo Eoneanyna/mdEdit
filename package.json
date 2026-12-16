@@ -1,6 +1,6 @@
 {
   "name": "mdedit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "本地优先的所见即所得 Markdown 编辑器",
   "main": "./out/main/index.js",
   "author": "cxy <adc.rabbit@foxmail.com>",
