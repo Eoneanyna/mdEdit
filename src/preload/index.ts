@@ -199,6 +199,9 @@ const api: RendererApi = {
   setAutoInstallOnQuit: (enabled: boolean): Promise<Result<null>> =>
     ipcRenderer.invoke('update:auto-set-install-quit', enabled),
 
+  setUpdateNetworkOnline: (online: boolean): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-network', online),
+
   getAutoUpdateState: (): Promise<AutoUpdateSnapshot> =>
     ipcRenderer.invoke('update:auto-state'),
 

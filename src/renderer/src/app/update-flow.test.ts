@@ -24,13 +24,19 @@ const idleSnapshot: AutoUpdateSnapshot = {
   availableVersion: null,
   error: null,
   releaseNotes: null,
+  offline: false,
+  paths: { cache: '', log: '' },
   preferences,
 }
 
 let activeFlow: UpdateFlow | null = null
 
 function setupFlow(
-  options: { supported?: boolean; snapshot?: AutoUpdateSnapshot } = {}
+  options: {
+    supported?: boolean
+    snapshot?: AutoUpdateSnapshot
+    legacyResult?: UpdateCheckResult
+  } = {}
 ): {
   flow: UpdateFlow
   emit: (event: UpdaterEvent) => void
@@ -42,6 +48,7 @@ function setupFlow(
   cancelDownload: ReturnType<typeof vi.fn>
   skipVersion: ReturnType<typeof vi.fn>
   legacy: ReturnType<typeof vi.fn>
+  openExternal: ReturnType<typeof vi.fn>
   notifications: string[]
 } {
   let handler: EventHandler | null = null
@@ -67,9 +74,16 @@ function setupFlow(
   const skipVersion = vi.fn(async (): Promise<Result<null>> => ({ ok: true, value: null }))
   const legacy = vi.fn(async (): Promise<Result<UpdateCheckResult>> => ({
     ok: true,
-    value: { status: 'up-to-date', currentVersion: '0.3.1', latestVersion: '0.3.1' }
+    value: options.legacyResult ?? {
+      status: 'up-to-date',
+      currentVersion: '0.3.1',
+      latestVersion: '0.3.1'
+    }
   }))
-  const openExternal = vi.fn(async (): Promise<Result<null>> => ({ ok: true, value: null }))
+  const openExternal = vi.fn(async (_url?: string): Promise<Result<null>> => ({
+    ok: true,
+    value: null
+  }))
 
   window.api = {
     onAutoUpdateEvent: (next: EventHandler) => {
@@ -94,10 +108,7 @@ function setupFlow(
     autoUpdateSupported: options.supported ?? true,
     notify: (message) => notifications.push(message),
     checkLegacy: () => legacy() as Promise<Result<UpdateCheckResult>>,
-    openRelease: (url) => {
-      void url
-      return openExternal() as Promise<Result<null>>
-    }
+    openRelease: (url) => openExternal(url) as Promise<Result<null>>
   })
   activeFlow = flow
 
@@ -112,6 +123,7 @@ function setupFlow(
     cancelDownload,
     skipVersion,
     legacy,
+    openExternal,
     notifications
   }
 }
@@ -372,5 +384,96 @@ describe('自动更新交互流程', () => {
     await vi.waitFor(() => expect(skipVersion).toHaveBeenCalledTimes(1))
     expect(notifications).toContain('已跳过版本 0.4.0')
     expect(dialog()).toBeNull()
+  })
+
+  it('下载完成使用非模态提示且可稍后处理,不抢焦点', async () => {
+    const { emit, installNow, notifications } = setupFlow()
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.focus()
+    emit({ type: 'downloaded', version: '0.4.0', preferences })
+    expect(dialog()).not.toBeNull()
+    expect(document.querySelector('.prompt-mask')).toBeNull()
+    expect(document.querySelector('.update-notice')).not.toBeNull()
+    expect(document.activeElement).toBe(input)
+    expect(buttons().map((button) => button.textContent)).toEqual([
+      '退出时安装',
+      '立即重启安装'
+    ])
+    const later = document.querySelector<HTMLButtonElement>('.update-dialog__later')
+    expect(later?.textContent).toBe('稍后')
+    later!.click()
+    expect(dialog()).toBeNull()
+    expect(notifications).toContain(
+      '更新 0.4.0 已下载，可稍后通过“帮助 → 检查更新…”继续安装'
+    )
+    expect(installNow).not.toHaveBeenCalled()
+  })
+
+  it('后台下载失败只做非模态提示,不反复弹窗', () => {
+    const { emit, notifications } = setupFlow()
+    emit({
+      type: 'download-failed',
+      version: '0.4.0',
+      error: '下载更新失败,请检查网络后重试',
+      manual: false,
+      preferences
+    })
+    expect(dialog()).toBeNull()
+    expect(notifications).toContain('下载更新失败:下载更新失败,请检查网络后重试')
+  })
+
+  it('下载进度非模态展示并复用同一个提示,避免打断编辑', () => {
+    const { emit } = setupFlow()
+    emit({ type: 'download-progress', version: '0.4.0', percent: 10 })
+    emit({ type: 'download-progress', version: '0.4.0', percent: 42 })
+    expect(document.querySelectorAll('.update-dialog')).toHaveLength(1)
+    expect(document.querySelector('.prompt-mask')).toBeNull()
+    expect(text()).toContain('下载进度 42%')
+  })
+
+  it('元数据异常时回退到现有手动下载页并展示原因', async () => {
+    const release: UpdateCheckResult = {
+      status: 'available',
+      currentVersion: '0.3.1',
+      latestVersion: '0.4.0',
+      releaseUrl: 'https://github.com/Eoneanyna/mdEdit/releases/tag/v0.4.0'
+    }
+    const { emit, legacy, openExternal } = setupFlow({ legacyResult: release })
+    emit({
+      type: 'metadata-fallback',
+      manual: true,
+      reason: '当前平台没有可用的更新包,已回退到手动下载',
+      preferences
+    })
+    await vi.waitFor(() => expect(text()).toContain('发现新版本'))
+    expect(text()).toContain('当前平台没有可用的更新包')
+    expect(legacy).toHaveBeenCalledTimes(1)
+    clickButton('前往下载')
+    await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(release.releaseUrl))
+  })
+
+  it('后台元数据异常不弹窗;离线可读且手动检查才提示', () => {
+    const background = setupFlow()
+    background.emit({
+      type: 'metadata-fallback',
+      manual: false,
+      reason: '更新版本号未递增,已回退到手动下载',
+      preferences
+    })
+    expect(dialog()).toBeNull()
+    expect(background.notifications.some((item) => item.includes('更新信息异常'))).toBe(true)
+    background.flow.dispose()
+
+    const offline = setupFlow()
+    offline.emit({ type: 'offline', manual: false, preferences })
+    expect(dialog()).toBeNull()
+    expect(offline.notifications).toContain('当前离线，无法检查更新')
+    offline.emit({ type: 'network-restored', preferences: { ...preferences, autoCheck: true } })
+    expect(offline.notifications).toContain('网络已恢复，正在检查更新…')
+
+    offline.emit({ type: 'offline', manual: true, preferences })
+    expect(text()).toContain('当前离线')
+    expect(buttons().map((button) => button.textContent)).toEqual(['确定'])
   })
 })

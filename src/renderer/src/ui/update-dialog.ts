@@ -11,6 +11,8 @@ export interface UpdateDialogOptions {
   run: () => Promise<{ ok: true; value: UpdateCheckResult } | { ok: false; error: string }>
   /** 打开 Release 页面 */
   openRelease: (url: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  /** 自动更新元数据异常时展示的回退原因 */
+  notice?: string
 }
 
 /**
@@ -28,6 +30,14 @@ export function showUpdateDialog(options: UpdateDialogOptions): () => void {
   function render(phase: Phase): void {
     if (shell.isClosed()) return
 
+    function appendNotice(): void {
+      if (!options.notice) return
+      const notice = document.createElement('div')
+      notice.className = 'update-dialog__hint'
+      notice.textContent = options.notice
+      body.appendChild(notice)
+    }
+
     if (phase.state === 'checking') {
       title.textContent = '检查更新'
       body.textContent = '正在检查更新…'
@@ -37,7 +47,11 @@ export function showUpdateDialog(options: UpdateDialogOptions): () => void {
 
     if (phase.state === 'failed') {
       title.textContent = '检查更新失败'
-      body.textContent = phase.error
+      body.replaceChildren()
+      appendNotice()
+      const error = document.createElement('div')
+      error.textContent = phase.error
+      body.appendChild(error)
       setDialogButtons(actions, [
         { label: '重试', onClick: () => void runCheck() },
         { label: '关闭', primary: true, onClick: shell.close }
@@ -49,6 +63,7 @@ export function showUpdateDialog(options: UpdateDialogOptions): () => void {
     if (info.status === 'available') {
       title.textContent = '发现新版本'
       body.replaceChildren()
+      appendNotice()
       const line = document.createElement('div')
       line.textContent = `最新版本 ${info.latestVersion}(当前 ${info.currentVersion})`
       const hint = document.createElement('div')
@@ -72,7 +87,11 @@ export function showUpdateDialog(options: UpdateDialogOptions): () => void {
     }
 
     title.textContent = '已是最新版本'
-    body.textContent = `当前版本 ${info.currentVersion},没有可用的更新。`
+    body.replaceChildren()
+    appendNotice()
+    const latest = document.createElement('div')
+    latest.textContent = `当前版本 ${info.currentVersion},没有可用的更新。`
+    body.appendChild(latest)
     setDialogButtons(actions, [{ label: '确定', primary: true, onClick: shell.close }])
   }
 

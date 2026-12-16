@@ -285,6 +285,8 @@ export interface RendererApi {
   skipUpdateVersion: () => Promise<Result<null>>
   setAutoCheckUpdate: (enabled: boolean) => Promise<Result<null>>
   setAutoInstallOnQuit: (enabled: boolean) => Promise<Result<null>>
+  /** 渲染层网络离线/恢复事件同步到主进程 */
+  setUpdateNetworkOnline: (online: boolean) => Promise<Result<null>>
   /** 读取主进程当前自动更新状态 */
   getAutoUpdateState: () => Promise<AutoUpdateSnapshot>
   /** 订阅主进程推送的自动更新事件 */

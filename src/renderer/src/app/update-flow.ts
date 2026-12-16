@@ -33,6 +33,7 @@ function preferencesText(preferences: UpdaterPreferencesSnapshot): string {
 export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
   let legacyClose: (() => void) | null = null
   let autoShell: PromptDialogShell | null = null
+  let progressShell: PromptDialogShell | null = null
 
   function closeLegacy(): void {
     legacyClose?.()
@@ -47,6 +48,7 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
   function closeAuto(): void {
     const current = autoShell
     autoShell = null
+    progressShell = null
     current?.close()
   }
 
@@ -68,6 +70,16 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     holder.shell = shell
     autoShell = shell
     return shell
+  }
+
+  function fallbackToManual(reason: string): void {
+    closeAuto()
+    legacyClose?.()
+    legacyClose = showUpdateDialog({
+      run: options.checkLegacy,
+      openRelease: options.openRelease,
+      notice: reason
+    })
   }
 
   function showMessage(titleText: string, message: string): void {
@@ -182,20 +194,36 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     version: string,
     preferences: UpdaterPreferencesSnapshot
   ): void {
-    const shell = openShell({ title: '更新已下载', note: UPDATE_NOTE })
+    void preferences
+    const shell = openShell({ title: '更新已下载', note: UPDATE_NOTE, modal: false })
     setNoticeBody(
       shell,
       `新版本 ${version} 已下载并通过校验。`,
-      '立即重启安装会先处理未保存文档;也可以选择退出时安装。'
+      '立即重启安装会先处理未保存文档;也可以退出时安装或稍后处理。'
     )
     setDialogButtons(shell.actions, [
       { label: '退出时安装', onClick: () => void installOnQuit(shell) },
       { label: '立即重启安装', primary: true, onClick: () => void installNow(shell) }
     ])
+    const later = document.createElement('button')
+    later.type = 'button'
+    later.className = 'update-dialog__later'
+    later.textContent = '稍后'
+    later.addEventListener('click', () => {
+      clearShell(shell)
+      syncStatus(`更新 ${version} 已下载，可稍后通过“帮助 → 检查更新…”继续安装`)
+    })
+    shell.actions.prepend(later)
   }
 
   function showDownloadProgress(percent: number): void {
-    const shell = openShell({ title: '正在下载更新', note: UPDATE_NOTE })
+    if (progressShell && !progressShell.isClosed()) {
+      const line = progressShell.body.firstElementChild
+      if (line) line.textContent = `下载进度 ${Math.round(percent)}%`
+      return
+    }
+    const shell = openShell({ title: '正在下载更新', note: UPDATE_NOTE, modal: false })
+    progressShell = shell
     setNoticeBody(shell, `下载进度 ${Math.round(percent)}%`, '可以取消下载,取消后不会安装。')
     setDialogButtons(shell.actions, [
       { label: '取消下载', onClick: () => void window.api.cancelUpdateDownload() }
@@ -260,6 +288,23 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
         }
         showFirstAvailable(event)
         return
+      case 'metadata-fallback':
+        syncStatus(`更新信息异常，已回退到手动下载:${event.reason}`)
+        if (!event.manual) return
+        fallbackToManual(event.reason)
+        return
+      case 'offline':
+        syncStatus('当前离线，无法检查更新')
+        if (!event.manual) return
+        closeAuto()
+        showMessage(
+          '当前离线',
+          '当前没有网络连接。联网后若已开启自动检查更新会自动重试，也可以随时手动检查。'
+        )
+        return
+      case 'network-restored':
+        syncStatus(event.preferences.autoCheck ? '网络已恢复，正在检查更新…' : '网络已恢复')
+        return
       case 'download-progress':
         syncStatus(`正在下载更新 ${Math.round(event.percent)}%`)
         showDownloadProgress(event.percent)
@@ -274,6 +319,7 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
         return
       case 'download-failed':
         syncStatus(`下载更新失败:${event.error}`)
+        if (event.manual === false) return
         showErrorWithRetry('下载更新失败', event.error, (shell) => void retryDownload(shell))
         return
       case 'install-failed':
@@ -308,6 +354,17 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
 
   const unsubscribe = window.api.onAutoUpdateEvent(handleEvent)
 
+  const publishNetwork = (): void => {
+    try {
+      const result = window.api.setUpdateNetworkOnline?.(navigator.onLine)
+      if (result) void Promise.resolve(result).catch(() => undefined)
+    } catch {
+      // 测试环境可能未提供该接口
+    }
+  }
+  window.addEventListener('online', publishNetwork)
+  window.addEventListener('offline', publishNetwork)
+
   if (options.autoUpdateSupported) {
     void window.api
       .getAutoUpdateState()
@@ -338,6 +395,8 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
 
   function dispose(): void {
     unsubscribe()
+    window.removeEventListener('online', publishNetwork)
+    window.removeEventListener('offline', publishNetwork)
     closeLegacy()
     closeAuto()
   }

@@ -9,6 +9,8 @@ export interface PromptDialogShellOptions {
   note?: string
   className?: string
   onDismiss?: () => void
+  /** false 时渲染为页面角落的非模态提示,不创建遮罩、不抢焦点。 */
+  modal?: boolean
 }
 
 export interface PromptDialogShell {
@@ -21,8 +23,9 @@ export interface PromptDialogShell {
 
 /** 更新类对话框共用的 prompt 外观与 Esc/遮罩关闭行为。 */
 export function createPromptDialogShell(options: PromptDialogShellOptions): PromptDialogShell {
-  const mask = document.createElement('div')
-  mask.className = 'prompt-mask'
+  const modal = options.modal !== false
+  const container = document.createElement('div')
+  container.className = modal ? 'prompt-mask' : 'update-notice'
 
   const dialog = document.createElement('div')
   dialog.className = options.className
@@ -48,14 +51,14 @@ export function createPromptDialogShell(options: PromptDialogShellOptions): Prom
   const actions = document.createElement('div')
   actions.className = 'prompt__actions'
   dialog.appendChild(actions)
-  mask.appendChild(dialog)
+  container.appendChild(dialog)
 
   let closed = false
   function close(): void {
     if (closed) return
     closed = true
-    document.removeEventListener('keydown', onKeyDown, true)
-    mask.remove()
+    if (modal) document.removeEventListener('keydown', onKeyDown, true)
+    container.remove()
   }
   function dismiss(): void {
     if (closed) return
@@ -69,11 +72,13 @@ export function createPromptDialogShell(options: PromptDialogShellOptions): Prom
     }
   }
 
-  mask.addEventListener('mousedown', (event) => {
-    if (event.target === mask) dismiss()
-  })
-  document.addEventListener('keydown', onKeyDown, true)
-  document.body.appendChild(mask)
+  if (modal) {
+    container.addEventListener('mousedown', (event) => {
+      if (event.target === container) dismiss()
+    })
+    document.addEventListener('keydown', onKeyDown, true)
+  }
+  document.body.appendChild(container)
 
   return { title, body, actions, close, isClosed: () => closed }
 }

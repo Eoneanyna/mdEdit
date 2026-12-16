@@ -175,6 +175,33 @@
   color: var(--fg-muted);
 }
 
+/* 下载完成/进度使用非模态提示:不铺满遮罩,不阻挡编辑 */
+.update-notice {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--status-height) + 8px);
+  z-index: 150;
+  pointer-events: none;
+}
+
+.update-notice .prompt {
+  pointer-events: auto;
+}
+
+.update-dialog__later {
+  padding: 5px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.update-dialog__later:hover {
+  color: var(--fg);
+}
+
 .prompt__btn--primary:hover {
   filter: brightness(1.08);
 }

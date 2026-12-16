@@ -30,4 +30,11 @@ export function registerUpdateSettingsIpc(): void {
       return null
     })
   )
+
+  ipcMain.handle('update:auto-network', (_event, online: boolean) =>
+    guard(() => {
+      getUpdaterController().handleNetworkChange(online === true)
+      return null
+    })
+  )
 }
