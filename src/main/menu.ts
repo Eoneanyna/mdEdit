@@ -1,12 +1,21 @@
 import { basename } from 'node:path'
-import { BrowserWindow, dialog, Menu, type MenuItemConstructorOptions, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, type MenuItemConstructorOptions, shell } from 'electron'
 import type { MenuChannel } from '@shared/ipc'
 import pkg from '../../package.json'
 import * as store from './store'
 import { appVersion } from './app-version'
+import { getUpdaterController } from './updater/runtime'
+import { isAutoUpdateSupported } from './updater/platform'
 
 const isMac = process.platform === 'darwin'
 const APP_NAME = 'mdEdit'
+const autoUpdateMenuContext = {
+  isPackaged: app.isPackaged,
+  platform: process.platform,
+  appImagePath: process.env.APPIMAGE,
+  portableExecutableFile: process.env.PORTABLE_EXECUTABLE_FILE
+}
+const autoUpdateMenuVisible = isAutoUpdateSupported(autoUpdateMenuContext)
 // 作者与仓库地址取自 package.json,避免两处各写一份而失同步
 const REPO_URL = pkg.homepage
 
@@ -123,6 +132,47 @@ export function buildAppMenu(): void {
         {
           label: '检查更新…',
           click: () => emit('menu:check-update')
+        },
+        {
+          label: '自动检查更新',
+          type: 'checkbox',
+          visible: autoUpdateMenuVisible,
+          checked: store.getAutoCheckUpdate(),
+          click: () => {
+            const next = !store.getAutoCheckUpdate()
+            getUpdaterController().setAutoCheckUpdate(next)
+            buildAppMenu()
+          }
+        },
+        {
+          label: '自动下载更新',
+          type: 'checkbox',
+          visible: autoUpdateMenuVisible,
+          checked: store.getAutoUpdate(),
+          click: () => {
+            const next = !store.getAutoUpdate()
+            if (next && !getUpdaterController().getSnapshot().preferences.autoCheck) {
+              getUpdaterController().setAutoCheckUpdate(true)
+            }
+            getUpdaterController().choose(next ? 'enable' : 'later')
+            buildAppMenu()
+          }
+        },
+        {
+          label: '下载后自动安装(退出时)',
+          type: 'checkbox',
+          visible: autoUpdateMenuVisible,
+          checked: store.getAutoInstallOnQuit(),
+          click: () => {
+            const next = !store.getAutoInstallOnQuit()
+            getUpdaterController().setAutoInstallOnQuit(next)
+            buildAppMenu()
+          }
+        },
+        {
+          label: '跳过当前更新版本',
+          visible: autoUpdateMenuVisible,
+          click: () => emit('menu:update-skip-version')
         },
         { type: 'separator' },
         {

@@ -18,6 +18,9 @@ import {
   type RendererApi,
   type Result,
   type UpdateCheckResult,
+  type AutoUpdateSnapshot,
+  type UpdaterChoice,
+  type UpdaterEvent,
   TEST_HOOKS_FLAG
 } from '@shared/ipc'
 
@@ -166,6 +169,44 @@ const api: RendererApi = {
   openExternal: (url: string): Promise<Result<null>> => ipcRenderer.invoke('external:open-url', url),
 
   checkUpdate: (): Promise<Result<UpdateCheckResult>> => ipcRenderer.invoke('update:check'),
+
+  isAutoUpdateSupported: (): Promise<boolean> => ipcRenderer.invoke('update:auto-supported'),
+
+  checkAutoUpdate: (manual: boolean): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-check', manual),
+
+  chooseAutoUpdate: (choice: UpdaterChoice): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-choose', choice),
+
+  retryUpdateDownload: (): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-retry-download'),
+
+  installUpdateNow: (): Promise<Result<'installing' | 'canceled'>> =>
+    ipcRenderer.invoke('update:auto-install-now'),
+
+  installUpdateOnQuit: (): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-install-on-quit'),
+
+  cancelUpdateDownload: (): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-cancel-download'),
+
+  skipUpdateVersion: (): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-skip-version'),
+
+  setAutoCheckUpdate: (enabled: boolean): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-set-check', enabled),
+
+  setAutoInstallOnQuit: (enabled: boolean): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-set-install-quit', enabled),
+
+  setUpdateNetworkOnline: (online: boolean): Promise<Result<null>> =>
+    ipcRenderer.invoke('update:auto-network', online),
+
+  getAutoUpdateState: (): Promise<AutoUpdateSnapshot> =>
+    ipcRenderer.invoke('update:auto-state'),
+
+  onAutoUpdateEvent: (handler: (event: UpdaterEvent) => void): (() => void) =>
+    subscribe('update:auto-event', handler),
 
   getAppVersion: (): Promise<string> => ipcRenderer.invoke('app:get-version')
 }

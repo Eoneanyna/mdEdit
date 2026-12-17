@@ -5,6 +5,11 @@ import { pickFileArg, setPendingFile } from './pending-file'
 import { createMainWindow } from './window'
 import { join } from 'node:path'
 import { configureRagProcess, stopRagProcess } from './ai/rag-process'
+import {
+  getUpdaterController,
+  installUpdaterTestHooks,
+  startStartupUpdateCheck
+} from './updater/runtime'
 
 // Windows 上任务栏分组与通知需要显式声明 AppUserModelId
 app.setAppUserModelId('com.mdedit.app')
@@ -52,9 +57,11 @@ if (!app.requestSingleInstanceLock()) {
       : join(root, 'build/rag-service/mdedit-rag', process.platform === 'win32' ? 'mdedit-rag.exe' : 'mdedit-rag'),
       developmentPython: app.isPackaged ? undefined : join(root, 'rag-service/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
       serviceDirectory: join(root, 'rag-service'), logPath: join(app.getPath('userData'), 'ai/rag-service.log') })
+    installUpdaterTestHooks()
     registerIpc()
     buildAppMenu()
     createMainWindow()
+    startStartupUpdateCheck()
 
     // macOS:点击 Dock 图标时若无窗口则重建
     app.on('activate', () => {
@@ -65,6 +72,9 @@ if (!app.requestSingleInstanceLock()) {
   // macOS 习惯是关闭窗口后应用驻留,其他平台直接退出
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
+  })
+  app.on('before-quit', (event) => {
+    getUpdaterController().handleBeforeQuit(event)
   })
   app.on('will-quit', () => { void stopRagProcess() })
 }

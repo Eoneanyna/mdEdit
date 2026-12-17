@@ -13,6 +13,7 @@ Thumbs.db
 .vscode/
 .idea/
 .workbuddy/
+.ai-scratch/
 
 # Python RAG 服务
 rag-service/.venv/

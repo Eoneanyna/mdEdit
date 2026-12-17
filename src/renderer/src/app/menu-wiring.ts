@@ -3,7 +3,7 @@
  * 只做转发,不实现业务逻辑,避免动作散落在各处重复注册。
  */
 
-import type { MenuChannel } from '@shared/ipc'
+import type { MenuChannel, UpdaterPreferencesSnapshot } from '@shared/ipc'
 
 export interface MenuHandlers {
   newDocument: (kind: 'markdown' | 'text') => void
@@ -16,6 +16,11 @@ export interface MenuHandlers {
   toggleAi: () => void
   openFind: () => void
   checkUpdates: () => void
+  setAutoCheckUpdate: (enabled: boolean) => void
+  setAutoDownloadUpdate: (enabled: boolean) => void
+  setAutoInstallOnQuit: (enabled: boolean) => void
+  skipUpdateVersion: () => void
+  preferences: UpdaterPreferencesSnapshot
 }
 
 export function wireMenu(handlers: MenuHandlers): void {
@@ -31,7 +36,14 @@ export function wireMenu(handlers: MenuHandlers): void {
     'menu:toggle-outline': () => handlers.toggleOutline(),
     'menu:ai-toggle': () => handlers.toggleAi(),
     'menu:find': () => handlers.openFind(),
-    'menu:check-update': () => handlers.checkUpdates()
+    'menu:check-update': () => handlers.checkUpdates(),
+    'menu:update-auto-check': () =>
+      void window.api.setAutoCheckUpdate(!handlers.preferences.autoCheck),
+    'menu:update-auto-download': () =>
+      void window.api.chooseAutoUpdate(handlers.preferences.autoDownload ? 'later' : 'enable'),
+    'menu:update-install-on-quit': () =>
+      void window.api.setAutoInstallOnQuit(!handlers.preferences.installOnQuit),
+    'menu:update-skip-version': () => handlers.skipUpdateVersion()
   }
 
   for (const [channel, handler] of Object.entries(map)) {

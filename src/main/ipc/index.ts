@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
-import type { ReadingProgress } from '@shared/ipc'
+import type { ReadingProgress, UpdaterChoice } from '@shared/ipc'
 import { updateDocState } from './close-guard'
+import { guard } from './guard'
 import { registerExternalIpc } from './external'
 import { registerFileIpc } from './files'
 import { registerFsOpsIpc } from './fs-ops'
@@ -10,8 +11,10 @@ import { registerWorkspaceIpc } from './workspace'
 import { takePendingFile } from '../pending-file'
 import * as store from '../store'
 import { registerAiIpc } from './ai'
+import { registerUpdateSettingsIpc } from './update-settings'
 import { checkForUpdates } from '../update-checker'
 import { appVersion } from '../app-version'
+import { getUpdaterController } from '../updater/runtime'
 
 const APP_NAME = 'mdEdit'
 
@@ -37,6 +40,42 @@ function registerWindowIpc(): void {
 
   ipcMain.handle('update:check', () => checkForUpdates())
 
+  ipcMain.handle('update:auto-supported', () => getUpdaterController().isSupported())
+
+  ipcMain.handle('update:auto-check', (_event, manual: boolean) =>
+    guard(async () => {
+      await getUpdaterController().check({ manual: manual === true })
+      return null
+    })
+  )
+
+  ipcMain.handle('update:auto-choose', (_event, choice: UpdaterChoice) =>
+    guard(() => {
+      getUpdaterController().choose(choice)
+      return null
+    })
+  )
+
+  ipcMain.handle('update:auto-retry-download', () =>
+    guard(() => {
+      getUpdaterController().retryDownload()
+      return null
+    })
+  )
+
+  ipcMain.handle('update:auto-install-now', () =>
+    guard(() => getUpdaterController().installNow())
+  )
+
+  ipcMain.handle('update:auto-install-on-quit', () =>
+    guard(() => {
+      getUpdaterController().installOnQuit()
+      return null
+    })
+  )
+
+  ipcMain.handle('update:auto-state', () => getUpdaterController().getSnapshot())
+
   ipcMain.handle('app:take-pending-file', () => takePendingFile())
 
   ipcMain.handle('app:get-reading-progress', (_event, filePath: string) =>
@@ -57,6 +96,7 @@ export function registerIpc(): void {
   registerExternalIpc()
   registerFsOpsIpc()
   registerImageIpc()
+  registerUpdateSettingsIpc()
   registerWindowIpc()
   registerAiIpc()
 }

@@ -96,15 +96,20 @@ jobs:
         include:
           - os: windows-latest
             script: build:win
-            artifacts: release/*.exe
+            artifacts: |
+              release/*.exe
+              release/*.exe.blockmap
+              release/latest.yml
           - os: macos-latest
             script: build:mac
             artifacts: release/*.dmg
           - os: ubuntu-latest
             script: build:linux
+            # AppImage 的 blockmap 内嵌在包内,由 latest-linux.yml 描述
             artifacts: |
               release/*.AppImage
               release/*.deb
+              release/latest-linux.yml
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

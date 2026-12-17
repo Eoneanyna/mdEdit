@@ -16,6 +16,11 @@ export function updateDocState(window: BrowserWindow, fileName: string | null, d
   docStates.set(window, { fileName, dirty })
 }
 
+/** 安装/退出流程中止时撤销先前的关闭确认,恢复未保存拦截 */
+export function clearWindowCloseConfirmation(window: BrowserWindow): void {
+  allowClose.delete(window)
+}
+
 /** 请渲染进程执行一次保存,等待其回执 */
 function requestSave(window: BrowserWindow): Promise<boolean> {
   return new Promise((resolve) => {
@@ -33,6 +38,49 @@ function requestSave(window: BrowserWindow): Promise<boolean> {
 }
 
 /**
+ * 复用未保存保护流程:脏文档依次走保存/放弃/取消。
+ * 返回 true 表示允许继续关闭或安装更新;取消或保存失败返回 false。
+ * 选择「不保存」或保存成功后会标记窗口已确认,避免后续关闭二次拦截。
+ */
+export async function confirmWindowCanClose(
+  window: BrowserWindow,
+  options: { detail?: string } = {}
+): Promise<boolean> {
+  const state = docStates.get(window)
+  if (!state?.dirty) return true
+
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    buttons: ['保存', '不保存', '取消'],
+    defaultId: 0,
+    cancelId: 2,
+    message: `「${state.fileName ?? '未命名'}」有未保存的修改`,
+    detail: options.detail ?? '关闭前是否保存这些修改?'
+  })
+
+  if (response === 2) return false // 取消
+
+  if (response === 1) {
+    allowClose.add(window)
+    return true
+  }
+
+  const saved = await requestSave(window)
+  if (!saved) {
+    // 保存失败或用户在保存对话框里取消,留在原地让用户处理
+    await dialog.showMessageBox(window, {
+      type: 'error',
+      buttons: ['好'],
+      message: '保存未完成',
+      detail: '文件没有保存成功,窗口保持打开。'
+    })
+    return false
+  }
+  allowClose.add(window)
+  return true
+}
+
+/**
  * 拦截带未保存改动的窗口关闭,避免内容静默丢失。
  */
 export function attachCloseGuard(window: BrowserWindow): void {
@@ -46,36 +94,7 @@ export function attachCloseGuard(window: BrowserWindow): void {
     event.preventDefault()
 
     void (async () => {
-      const { response } = await dialog.showMessageBox(window, {
-        type: 'warning',
-        buttons: ['保存', '不保存', '取消'],
-        defaultId: 0,
-        cancelId: 2,
-        message: `「${state.fileName ?? '未命名'}」有未保存的修改`,
-        detail: '关闭前是否保存这些修改?'
-      })
-
-      if (response === 2) return // 取消关闭
-
-      if (response === 1) {
-        allowClose.add(window)
-        window.close()
-        return
-      }
-
-      const saved = await requestSave(window)
-      if (!saved) {
-        // 保存失败或用户在保存对话框里取消,留在原地让用户处理
-        await dialog.showMessageBox(window, {
-          type: 'error',
-          buttons: ['好'],
-          message: '保存未完成',
-          detail: '文件没有保存成功,窗口保持打开。'
-        })
-        return
-      }
-      allowClose.add(window)
-      window.close()
+      if (await confirmWindowCanClose(window)) window.close()
     })()
   })
 }

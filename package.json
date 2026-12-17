@@ -1,6 +1,6 @@
 {
   "name": "mdedit",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "本地优先的所见即所得 Markdown 编辑器",
   "main": "./out/main/index.js",
   "author": "cxy <adc.rabbit@foxmail.com>",
@@ -70,6 +70,7 @@
     "@milkdown/kit": "^7.22.1",
     "@mozilla/readability": "^0.6.0",
     "chokidar": "^5.0.0",
+    "electron-updater": "^6.8.11",
     "linkedom": "^0.18.15",
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",

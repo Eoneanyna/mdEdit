@@ -45,3 +45,22 @@ it('reports persistence errors and does not cache unsuccessful saves', async () 
   mocks.available.mockReturnValue(false)
   expect(() => store.setAiConfig(config)).toThrow('安全存储')
 })
+it('defaults auto update to off, persists choices, and treats non-boolean values as off', async () => {
+  mocks.readFileSync.mockReturnValue('{}')
+  const store = await import('./store')
+  expect(store.getAutoUpdate()).toBe(false)
+
+  store.setAutoUpdate(true)
+  expect(store.getAutoUpdate()).toBe(true)
+  const saved = JSON.parse(mocks.writeFileSync.mock.calls[0][1] as string)
+  expect(saved.autoUpdate).toBe(true)
+
+  store.setAutoUpdate(false)
+  expect(store.getAutoUpdate()).toBe(false)
+  expect(JSON.parse(mocks.writeFileSync.mock.calls[1][1] as string).autoUpdate).toBe(false)
+
+  mocks.readFileSync.mockReturnValue(JSON.stringify({ autoUpdate: 'yes' }))
+  vi.resetModules()
+  const reloaded = await import('./store')
+  expect(reloaded.getAutoUpdate()).toBe(false)
+})

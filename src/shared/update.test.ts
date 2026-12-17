@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   compareVersions,
   evaluateRelease,
+  isReleaseTagNewerThanVersion,
   parseReleaseResponse,
-  parseVersion
+  parseVersion,
+  validateUpdateMetadata
 } from './update'
 
 describe('版本号比较', () => {
@@ -81,5 +83,82 @@ describe('更新判断', () => {
       latestVersion: '0.2.10'
     })
     expect(evaluateRelease('0.3.0', release).status).toBe('up-to-date')
+  })
+})
+
+describe('更新元数据校验与回退', () => {
+  const validFile = { url: 'mdEdit-0.4.0-win-x64.exe', sha512: 'dGVzdA==' }
+  const valid = { version: '0.4.0', files: [validFile] }
+
+  it('完整且版本递增的元数据通过校验', () => {
+    expect(validateUpdateMetadata(valid, '0.3.1', 'win32')).toEqual({
+      valid: true,
+      reason: null
+    })
+    expect(
+      validateUpdateMetadata(
+        { version: '0.4.0', files: [{ url: 'mdEdit-0.4.0-linux-x64.AppImage', sha512: 'x' }] },
+        '0.3.1',
+        'linux'
+      ).valid
+    ).toBe(true)
+  })
+
+  it('缺字段与格式异常时返回可读原因', () => {
+    expect(validateUpdateMetadata(null, '0.3.1', 'win32')).toMatchObject({ valid: false })
+    expect(validateUpdateMetadata({ files: [validFile] }, '0.3.1', 'win32')).toMatchObject({
+      valid: false,
+      code: 'missing-field'
+    })
+    expect(validateUpdateMetadata({ version: '0.4.0' }, '0.3.1', 'win32')).toMatchObject({
+      valid: false,
+      code: 'missing-field'
+    })
+    expect(
+      validateUpdateMetadata({ version: '0.4.0', files: [{ url: validFile.url }] }, '0.3.1')
+    ).toMatchObject({ valid: false, code: 'missing-field' })
+    expect(
+      validateUpdateMetadata({ version: 'not-a-version', files: [validFile] }, '0.3.1')
+    ).toMatchObject({ valid: false, code: 'malformed' })
+    expect(
+      validateUpdateMetadata(
+        { version: '0.4.0', files: [{ url: 'ftp://example.com/a.exe', sha512: 'x' }] },
+        '0.3.1',
+        'win32'
+      )
+    ).toMatchObject({ valid: false, code: 'malformed' })
+  })
+
+  it('版本未递增时拒绝更新', () => {
+    expect(
+      validateUpdateMetadata({ version: '0.3.1', files: [validFile] }, '0.3.1', 'win32')
+    ).toMatchObject({ valid: false, code: 'version-not-increased' })
+    expect(
+      validateUpdateMetadata({ version: '0.3.0', files: [validFile] }, '0.3.1', 'win32')
+    ).toMatchObject({ valid: false, code: 'version-not-increased' })
+  })
+
+  it('当前平台没有可用安装包时拒绝并提示回退下载页', () => {
+    const linuxOnly = {
+      version: '0.4.0',
+      files: [{ url: 'mdEdit-0.4.0-linux-x64.AppImage', sha512: 'x' }]
+    }
+    const result = validateUpdateMetadata(linuxOnly, '0.3.1', 'win32')
+    expect(result).toMatchObject({ valid: false, code: 'no-platform-package' })
+    expect(result.reason).toContain('手动下载')
+    expect(
+      validateUpdateMetadata({ version: '0.4.0', files: [] }, '0.3.1', 'win32')
+    ).toMatchObject({ valid: false, code: 'no-platform-package' })
+  })
+})
+
+describe('Release 标签与元数据版本一致性', () => {
+  it('仅当标签版本高于当前版本时视为需要回退的版本未递增', () => {
+    expect(isReleaseTagNewerThanVersion('v0.4.0', '0.3.1')).toBe(true)
+    expect(isReleaseTagNewerThanVersion('0.4.0', '0.3.1')).toBe(true)
+    expect(isReleaseTagNewerThanVersion('v0.3.1', '0.3.1')).toBe(false)
+    expect(isReleaseTagNewerThanVersion('v0.3.0', '0.3.1')).toBe(false)
+    expect(isReleaseTagNewerThanVersion(undefined, '0.3.1')).toBe(false)
+    expect(isReleaseTagNewerThanVersion('not-a-version', '0.3.1')).toBe(false)
   })
 })
