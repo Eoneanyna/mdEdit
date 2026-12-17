@@ -27,6 +27,7 @@ import {
 } from './maintenance'
 
 export const STARTUP_UPDATE_CHECK_DELAY_MS = 3_000
+const TEST_PLATFORM_ENV = 'MDEDIT_UPDATER_TEST_PLATFORM'
 
 interface TestLog {
   check: number
@@ -47,7 +48,7 @@ interface TestUpdaterStub extends UpdaterAdapter {
 }
 
 let controller: UpdaterController | null = null
-let testSupported: boolean | null = null
+let testPlatform: NodeJS.Platform | null = null
 let testStub: TestUpdaterStub | null = null
 let testLog: TestLog | null = null
 let testEvents: string[] = []
@@ -213,7 +214,7 @@ function defaultUpdateInfo(version: string): {
   releaseDate: string
 } {
   const fileName =
-    process.platform === 'linux'
+    effectivePlatform() === 'linux'
       ? `mdEdit-${version}-linux-x64.AppImage`
       : `mdEdit-${version}-win-x64.exe`
   const sha512 = 'dGVzdC1zaGE1MTItZm9yLW1kZWRpdC11cGRhdGVy'
@@ -227,8 +228,26 @@ function defaultUpdateInfo(version: string): {
   }
 }
 
+function effectivePlatform(): NodeJS.Platform {
+  return testPlatform ?? process.platform
+}
+
+function resolveTestPlatform(): NodeJS.Platform {
+  const configured = process.env[TEST_PLATFORM_ENV]?.trim()
+  if (configured === 'win32' || configured === 'linux' || configured === 'darwin') {
+    return configured
+  }
+  return process.platform === 'linux' ? 'linux' : 'win32'
+}
+
 function platformSupported(): boolean {
-  if (testSupported !== null) return testSupported
+  if (testPlatform) {
+    return isAutoUpdateSupported({
+      isPackaged: true,
+      platform: testPlatform,
+      appImagePath: testPlatform === 'linux' ? 'mdEdit-test.AppImage' : undefined
+    })
+  }
   return isAutoUpdateSupported({
     isPackaged: app.isPackaged,
     platform: process.platform,
@@ -251,7 +270,7 @@ export function getUpdaterController(): UpdaterController {
       }
     },
     validateMetadata: (info, currentVersion) =>
-      validateUpdateMetadata(info, currentVersion, process.platform),
+      validateUpdateMetadata(info, currentVersion, effectivePlatform()),
     currentVersion: appVersion,
     preferences: {
       getAutoUpdate: store.getAutoUpdate,
@@ -311,7 +330,7 @@ export function installUpdaterTestHooks(): void {
   if (!process.argv.includes(TEST_HOOKS_FLAG)) return
   const hooks = {
     enable: (availableVersion: string | null): void => {
-      testSupported = true
+      testPlatform = resolveTestPlatform()
       testLog = { check: 0, download: 0, quitAndInstall: 0, stopRag: 0, downloadProgress: 0 }
       testEvents = []
       testOnline = null
