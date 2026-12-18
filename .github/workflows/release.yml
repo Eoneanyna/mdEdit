@@ -5,7 +5,8 @@ name: release
 #   2) Actions 页面手动 Run workflow:填版本号(留空取 package.json),
 #      CI 校验版本、创建 tag、构建三平台并生成草稿,不用本地 git 命令
 # 手动触发可勾 dry_run 只验证打包链路、不创建 Release。
-# 版本号必须与 package.json 一致;已公开发布过的版本会被拦截,避免覆盖。
+# 版本号必须与 package.json 一致;tag push 遇到已公开发布版本会跳过重复构建,
+# 手动触发遇到已发布版本会被拦截,避免覆盖。
 on:
   push:
     tags: ['v*']
@@ -35,6 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
+      skip: ${{ steps.guard.outputs.skip || 'false' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -65,9 +67,12 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "版本校验通过,准备发布 $TAG"
 
-      # 防止把已公开发布的 Release 覆盖或误改回草稿(例如重跑旧 tag 的工作流);
-      # 草稿则允许补齐资产后继续保持草稿,等待人工发布。
+      # 防止把已公开发布的 Release 覆盖或误改回草稿:
+      # - tag push 命中已发布版本(常见于人工 Publish 后 GitHub 自动创建 tag):记录 notice 并跳过;
+      # - workflow_dispatch 命中已发布版本:硬失败拦截;
+      # - 草稿或无 Release:允许补齐资产后继续保持草稿,等待人工发布。
       - name: Guard published release
+        id: guard
         if: ${{ inputs.dry_run != true }}
         shell: bash
         env:
@@ -78,17 +83,25 @@ jobs:
           set -euo pipefail
           if DRAFT=$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null); then
             if [ "$DRAFT" = "false" ]; then
+              if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+                echo "::notice::$TAG 已公开发布,本次 tag push 无需重复构建,跳过"
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
               echo "::error::$TAG 已公开发布过,请先 bump package.json 版本再发版"
               exit 1
             fi
+            echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "发现 $TAG 的草稿 Release,本轮会补齐资产并保持草稿,等待人工发布"
           else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "$TAG 尚无 Release,将创建 tag 并生成草稿"
           fi
 
   build:
     name: build (${{ matrix.os }})
     needs: meta
+    if: ${{ needs.meta.outputs.skip != 'true' }}
     strategy:
       # 某个平台失败时,其余平台的包仍然产出,不至于全军覆没
       fail-fast: false
@@ -144,7 +157,7 @@ jobs:
   release:
     name: create release draft
     needs: [meta, build]
-    if: ${{ inputs.dry_run != true }}
+    if: ${{ inputs.dry_run != true && needs.meta.outputs.skip != 'true' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
