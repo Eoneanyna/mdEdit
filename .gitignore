@@ -37,10 +37,33 @@ fix_ai.js
 fix_title.js
 add_menu.js
 patch_*.py
-*.local
 
 # build/ 下只收版构建实际使用的图标与其源图,其余为中间素材
 build/*.png
 !build/icon.png
 !build/icon-source.png
 !build/icon-small.png
+
+# 本地敏感配置与密钥,不进入版本库;示例模板只提交 .env.example
+.env
+.env.*
+!.env.example
+*.local
+*.local.*
+secrets.*
+credentials.json
+service-account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+*.crt
+*.cer
+*.der
+id_rsa
+id_ed25519
+id_ecdsa
+.netrc
+.pypirc
