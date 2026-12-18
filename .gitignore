@@ -48,6 +48,7 @@ build/*.png
 .env
 .env.*
 !.env.example
+*.local
 *.local.*
 secrets.*
 credentials.json
