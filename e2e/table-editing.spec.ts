@@ -18,6 +18,14 @@ const THREE_BY_FOUR = [
   ''
 ].join('\n')
 
+/** 撤销/重做快捷键：macOS 用 Meta，其余平台用 Control */
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+const UNDO_KEY = `${MOD}+z`
+const REDO_KEY = `${MOD}+Shift+z`
+
+/** 应用自定义的顶级菜单（不含 macOS 系统自动追加的应用菜单） */
+const APP_TOP_MENUS = ['文件', '编辑', '视图', 'AI', '帮助']
+
 let harness: AppHarness | undefined
 
 test.beforeEach(async () => {
@@ -68,10 +76,17 @@ async function rightClickCell(win: Page, row: number, col: number, header = fals
  * 左键点击单元格并等待 ProseMirror 选区同步到该格。
  * Chromium 的 selectionchange 是异步任务，普通 click 返回时编辑器 state 可能仍指向上一个格子，
  * 此时立刻触发原生菜单/键盘输入会作用在旧选区。
+ * 传入 { caret: 'start' } 时点击单元格左内边缘，让光标稳定落在文本开头（不依赖字体度量）。
  */
-async function clickCell(win: Page, row: number, col: number): Promise<void> {
+async function clickCell(win: Page, row: number, col: number, options: { caret?: 'start' } = {}): Promise<void> {
   const cell = contentRows(win).nth(row).locator('th, td').nth(col)
-  await cell.click()
+  if (options.caret === 'start') {
+    const box = await cell.boundingBox()
+    expect(box).not.toBeNull()
+    await cell.click({ position: { x: 6, y: Math.floor(box!.height / 2) } })
+  } else {
+    await cell.click()
+  }
   await expect.poll(() => win.evaluate(([r, c]) => {
     const view = (window as unknown as {
       __editor: { getView?: () => { state: { selection: { from: number } }; domAtPos: (pos: number) => { node: Node } } | null }
@@ -82,6 +97,109 @@ async function clickCell(win: Page, row: number, col: number): Promise<void> {
     const element = node instanceof Element ? node : node.parentElement
     return Boolean(element && target.contains(element))
   }, [row, col] as const)).toBe(true)
+}
+
+/**
+ * 用真实鼠标拖选段落内指定子串（跨平台稳定，不依赖像素偏移或字体度量）：
+ * 从子串首字符的文本矩形左侧拖到末字符矩形右侧，再断言实际 DOM 选区包含该子串。
+ */
+async function dragSelectText(win: Page, paragraphIndex: number, text: string): Promise<void> {
+  const rects = await win.evaluate(([index, target]) => {
+    const p = document.querySelectorAll('.ProseMirror > p')[index]
+    if (!p) return null
+    const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT)
+    const entries: Array<{ node: Text; start: number }> = []
+    let combined = ''
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      const textNode = node as Text
+      entries.push({ node: textNode, start: combined.length })
+      combined += textNode.textContent ?? ''
+    }
+    const found = combined.indexOf(target)
+    if (found < 0) return null
+    const locate = (pos: number): { node: Text; offset: number } | null => {
+      for (const entry of entries) {
+        const length = entry.node.textContent?.length ?? 0
+        if (pos <= entry.start + length) return { node: entry.node, offset: pos - entry.start }
+      }
+      return null
+    }
+    const start = locate(found)
+    const end = locate(found + target.length)
+    if (!start || !end) return null
+    const range = document.createRange()
+    range.setStart(start.node, start.offset)
+    range.setEnd(end.node, end.offset)
+    const rects = Array.from(range.getClientRects())
+      .filter((rect) => rect.width > 0 && rect.height > 0)
+      .map((rect) => ({
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom
+      }))
+    // 按视觉位置排序（先上后左），不依赖 getClientRects 在不同平台/对齐方式下的顺序
+    rects.sort((a, b) => (Math.abs(a.top - b.top) > 1 ? a.top - b.top : a.left - b.left))
+    return rects
+  }, [paragraphIndex, text] as const)
+  expect(rects, `找不到要拖选的文字：${text}`).not.toBeNull()
+  expect(rects!.length).toBeGreaterThan(0)
+  const first = rects![0]!
+  const last = rects![rects!.length - 1]!
+  const midY = (rect: { top: number; bottom: number }): number => rect.top + (rect.bottom - rect.top) / 2
+  const firstY = midY(first)
+  const lastY = midY(last)
+  await win.mouse.move(first.left + 1, firstY)
+  await win.mouse.down()
+  if (Math.abs(lastY - firstY) < 1) {
+    await win.mouse.move(last.right - 1, firstY, { steps: 12 })
+  } else {
+    await win.mouse.move(first.right - 1, firstY, { steps: 6 })
+    await win.mouse.move(last.left + 1, lastY, { steps: 6 })
+    await win.mouse.move(last.right - 1, lastY, { steps: 6 })
+  }
+  await win.mouse.up()
+  await expect.poll(() => win.evaluate(() => window.getSelection()?.toString() ?? '')).toContain(text)
+  // ProseMirror 通过 selectionchange 异步同步内部选区；等待 state.selection 也覆盖目标文字后再打开原生菜单
+  await expect.poll(() => win.evaluate((target) => {
+    const view = (window as unknown as {
+      __editor: {
+        getView?: () => {
+          state: {
+            selection: { from: number; to: number }
+            doc: { textBetween: (from: number, to: number, blockSeparator?: string, leafText?: string) => string }
+          }
+        } | null
+      }
+    }).__editor.getView?.()
+    if (!view) return false
+    return view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, '\n', '\n').includes(target)
+  }, text)).toBe(true)
+}
+
+/**
+ * 左键点击正文段落并等待 ProseMirror 选区同步进该段落（同样是 selectionchange 异步问题）。
+ * 若选区尚未同步，原生菜单会读到上一个选区（例如仍在表格内），导致插入位置漂移。
+ */
+async function clickParagraph(win: Page, index = 0): Promise<void> {
+  await win.locator('.ProseMirror > p').nth(index).click()
+  await expect.poll(() => win.evaluate((i) => {
+    const view = (window as unknown as {
+      __editor: {
+        getView?: () => {
+          state: { selection: { from: number; to: number } }
+          domAtPos: (pos: number) => { node: Node }
+        } | null
+      }
+    }).__editor.getView?.()
+    const target = document.querySelectorAll('.ProseMirror > p')[i] ?? null
+    if (!view || !target) return false
+    if (view.state.selection.from !== view.state.selection.to) return false
+    const { node } = view.domAtPos(view.state.selection.from)
+    const element = node instanceof Element ? node : node.parentElement
+    return Boolean(element && target.contains(element))
+  }, index)).toBe(true)
 }
 
 /** Crepe 的 TableNodeView 每个表格渲染一个 drag-preview 空表 + 一个真实 table.children */
@@ -161,9 +279,9 @@ test('F1 拖选多行后选区内右键保留选区并一次删除，Ctrl+Z/Shif
   await expect.poll(() => markdown(win)).toBe('| A | B | C |\n| - | - | - |\n| 7 | 8 | 9 |\n')
   expect(await win.evaluate(() => document.activeElement?.classList.contains('ProseMirror'))).toBe(true)
 
-  await win.keyboard.press('Control+z')
+  await win.keyboard.press(UNDO_KEY)
   await expect.poll(() => markdown(win)).toBe(THREE_BY_FOUR)
-  await win.keyboard.press('Control+Shift+z')
+  await win.keyboard.press(REDO_KEY)
   await expect.poll(() => markdown(win)).toBe('| A | B | C |\n| - | - | - |\n| 7 | 8 | 9 |\n')
 })
 
@@ -220,7 +338,7 @@ test('F1 删除最后一行、最后一列与全覆盖选区均删除整表，�
   await rightClickCell(win, 1, 0)
   await win.locator('.popup__item', { hasText: '删除当前行' }).click()
   await expect.poll(() => contentTables(win).count()).toBe(0)
-  await win.keyboard.press('Control+z')
+  await win.keyboard.press(UNDO_KEY)
   await expect.poll(() => contentTables(win).count()).toBe(1)
 
   // 全覆盖选区：整行整列
@@ -261,7 +379,12 @@ test('F2 原生「编辑 → 表格」仅含四项且无新增顶级菜单；对
   await openContent(win, 'table.md', THREE_BY_FOUR)
 
   const info = await tableMenuInfo(app)
-  expect(info.top).toEqual(['文件', '编辑', '视图', 'AI', '帮助'])
+  // macOS 上模板首项是 role: 'appMenu'（标签为应用名 Electron/mdEdit），不是应用自定义菜单；
+  // 去掉它后仍逐项证明没有新增顶级「表格」菜单、顺序未变。
+  const topMenus = process.platform === 'darwin' ? info.top.slice(1) : info.top
+  expect(info.top.length).toBe(APP_TOP_MENUS.length + (process.platform === 'darwin' ? 1 : 0))
+  expect(topMenus).toEqual(APP_TOP_MENUS)
+  expect(topMenus).not.toContain('表格')
   expect(info.tableLabels).toEqual(['插入表格…', '左对齐', '居中对齐', '右对齐'])
   expect(info.enabled.find((i) => i.label === '插入表格…')?.enabled).toBe(true)
   expect(info.enabled.find((i) => i.label === '居中对齐')?.enabled).toBe(false)
@@ -367,10 +490,11 @@ test('F2 对齐后继续编辑与新增列：既有整列一致，新列无显�
   await expect.poll(() => markdown(win)).toContain('| - | :-: | - |')
 
   // 编辑已对齐列的数据格
-  const target = contentRows(win).nth(2).locator('td').nth(1)
-  await clickCell(win, 2, 1)
+  // 先把光标确定地放到单元格文本开头，再输入 X，避免点击落点依赖字体/操作系统度量
+  await clickCell(win, 2, 1, { caret: 'start' })
   await win.keyboard.type('X')
-  await expect.poll(() => markdown(win)).toContain('X')
+  // 新字符落在已对齐列的数据格内，且未破坏整列对齐
+  await expect.poll(() => markdown(win)).toContain('| 4 |  X5 | 6 |')
   for (let row = 0; row < 4; row++) {
     expect(
       await contentRows(win).nth(row).locator('td, th').nth(1).evaluate(
@@ -413,14 +537,14 @@ test('F3 原生菜单打开网格选择器：默认 3×3、悬停高亮、Esc �
 test('F3 网格选 3 列 × 4 行插入后一次 Ctrl+Z 移除整表，光标在表内', async () => {
   const { app, win } = harness!
   await openContent(win, 'table.md', '段落\n')
-  await win.locator('.ProseMirror > p').click()
+  await clickParagraph(win)
   await clickTableMenuItem(app, '插入表格…')
   await win.locator('.table-picker__cell[data-col="3"][data-row="4"]').click()
   await expect(contentTables(win)).toHaveCount(1)
   expect(await win.locator('.ProseMirror th').count()).toBe(3)
   expect(await win.locator('.ProseMirror td').count()).toBe(9)
   expect(await selectionInsideTable(win, 0)).toBe(true)
-  await win.keyboard.press('Control+z')
+  await win.keyboard.press(UNDO_KEY)
   await expect.poll(() => contentTables(win).count()).toBe(0)
   await expect.poll(() => markdown(win)).toBe('段落\n')
 })
@@ -429,7 +553,7 @@ test('F3 默认 3×3 与自定义 5×2；非法输入阻止提交并显示错误
   const { app, win } = harness!
   await openContent(win, 'table.md', '段落\n')
 
-  await win.locator('.ProseMirror > p').click()
+  await clickParagraph(win)
   await clickTableMenuItem(app, '插入表格…')
   await win.locator('[data-act="confirm"]').click()
   await expect(contentTables(win)).toHaveCount(1)
@@ -505,7 +629,7 @@ test('F3 新表默认无显式对齐、合法 GFM 且重复保存幂等；旧表
   const { app, win } = harness!
   const special = '| 名称   | 值 |\n| :----- | ---: |\n| 甲     | 1 |\n'
   const file = await openContent(win, 'preserve.md', `${special}\n段落\n`)
-  await win.locator('.ProseMirror > p').click()
+  await clickParagraph(win)
   await clickTableMenuItem(app, '插入表格…')
   await win.locator('[data-act="confirm"]').click()
   await expect(contentTables(win)).toHaveCount(2)
@@ -532,19 +656,12 @@ test('F3 选中段落文字后插入表格：选区被替换，一次 Ctrl+Z 恢
   const { app, win } = harness!
   const source = '前缀 选中文字 后缀\n'
   await openContent(win, 'replace.md', source)
-  const p = win.locator('.ProseMirror > p').first()
-  const box = await p.boundingBox()
-  expect(box).not.toBeNull()
-  // 用真实鼠标从「选中文字」左侧拖到右侧，选中这 4 个字
-  await win.mouse.move(box!.x + 42, box!.y + box!.height / 2)
-  await win.mouse.down()
-  await win.mouse.move(box!.x + 110, box!.y + box!.height / 2, { steps: 8 })
-  await win.mouse.up()
-  await expect.poll(() => win.evaluate(() => window.getSelection()?.toString() ?? '')).toContain('选中文字')
+  // 用真实鼠标按实际渲染的文字矩形拖选「选中文字」（不依赖像素偏移/字体度量）
+  await dragSelectText(win, 0, '选中文字')
   await clickTableMenuItem(app, '插入表格…')
   await win.locator('.table-picker__cell[data-col="2"][data-row="2"]').click()
   await expect(contentTables(win)).toHaveCount(1)
   expect(await markdown(win)).not.toContain('选中文字')
-  await win.keyboard.press('Control+z')
+  await win.keyboard.press(UNDO_KEY)
   await expect.poll(() => markdown(win)).toBe(source)
 })
