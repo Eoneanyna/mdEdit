@@ -14,6 +14,11 @@ if (typeof Range !== 'undefined' && typeof Range.prototype.getClientRects !== 'f
   Range.prototype.getBoundingClientRect = () => new DOMRect()
 }
 
+// ProseMirror 的 mousedown 处理会调用 elementFromPoint；jsdom 未实现布局命中测试。
+if (typeof document !== 'undefined' && typeof document.elementFromPoint !== 'function') {
+  document.elementFromPoint = () => null
+}
+
 if (typeof w.matchMedia !== 'function') {
   w.matchMedia = (query: string) =>
     ({

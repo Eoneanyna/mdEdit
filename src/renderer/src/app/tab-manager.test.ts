@@ -27,6 +27,9 @@ class FakeEditor implements EditorHandle {
   getCursor(): number { return this.cursor }
   setCursor(pos: number): void { this.cursor = pos }
   onFormatPainterChange(): void {}
+  alignTable(): boolean { return false }
+  insertTable(): { ok: boolean } { return { ok: false } }
+  onTableMenuStateChange(): void {}
   destroy(): Promise<void> { return Promise.resolve() }
   search: EditorSearch = {
     setQuery: () => ({ total: 0, index: 0 }),

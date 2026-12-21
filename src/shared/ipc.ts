@@ -33,6 +33,18 @@ export type MenuChannel =
   | 'menu:update-auto-download'
   | 'menu:update-install-on-quit'
   | 'menu:update-skip-version'
+  | 'menu:table-insert'
+  | 'menu:table-align-left'
+  | 'menu:table-align-center'
+  | 'menu:table-align-right'
+
+/** 表格菜单项的可用状态：由渲染层同步给主进程，用于置灰原生菜单项 */
+export interface TableMenuState {
+  /** 当前激活文档是否可编辑 Markdown（.txt 纯文本 / 无文档时为 false） */
+  markdown: boolean
+  /** 当前选区/光标是否位于表格内（对齐项可用） */
+  inTable: boolean
+}
 
 /** 目标平台,仅覆盖本项目支持的三个系统 */
 export type Platform = 'win32' | 'darwin' | 'linux'
@@ -226,6 +238,8 @@ export interface RendererApi {
 
   /** 同步窗口标题上的文件名与未保存标记 */
   setDocumentState: (fileName: string | null, dirty: boolean) => void
+  /** 同步「编辑 → 表格」子菜单的可用状态（.txt 纯文本与不在表格内时置灰） */
+  setTableMenuState: (state: TableMenuState) => void
 
   /** 最近打开过的文件,最新的在前 */
   getRecentFiles: () => Promise<string[]>

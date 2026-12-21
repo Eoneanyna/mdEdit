@@ -50,6 +50,13 @@ class FakeEditor implements EditorHandle {
   }
   setCursor(): void {}
   onFormatPainterChange(): void {}
+  alignTable(): boolean {
+    return false
+  }
+  insertTable(): { ok: boolean } {
+    return { ok: false }
+  }
+  onTableMenuStateChange(): void {}
 
   destroy(): Promise<void> {
     return Promise.resolve()

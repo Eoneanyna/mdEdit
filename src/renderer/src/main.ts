@@ -20,6 +20,8 @@ import { createReadingProgress } from './app/reading-progress'
 import { createStatusBar } from './app/status-bar'
 import { createTabManager } from './app/tab-manager'
 import { createUpdateFlow } from './app/update-flow'
+import { isInTable } from '@milkdown/kit/prose/tables'
+import { isTableGridPickerOpen, openTableGridPicker } from './ui/table-grid-picker'
 import { restoreStartup, wireAppEvents } from './app/app-events'
 import { mountTestHooks } from './app/test-hooks'
 import { baseName } from './utils/path'
@@ -173,12 +175,26 @@ async function bootstrap(): Promise<void> {
   // 文档状态驱动标题栏、状态栏与大纲标题
   doc.subscribe((snapshot) => {
     window.api.setDocumentState(snapshot.name, snapshot.dirty)
+    syncTableMenuState()
     status.updateDocument(snapshot, doc.kind === 'text')
     outlineDocEl.textContent = snapshot.name
     outlineDocEl.title = snapshot.path ?? snapshot.name
     tree.setActive(snapshot.path)
     tabs.syncCurrent()
   })
+
+  /** 原生「编辑 → 表格」菜单的可用状态：.txt 纯文本时全部置灰，对齐项仅在表格内可用 */
+  function syncTableMenuState(): void {
+    const markdown = doc.kind !== 'text' && editor.getMode() === 'markdown'
+    let inTable = false
+    if (markdown) {
+      const view = editor.getView?.() ?? null
+      inTable = view ? isInTable(view.state) : false
+    }
+    window.api.setTableMenuState({ markdown, inTable })
+  }
+
+  editor.onTableMenuStateChange(() => syncTableMenuState())
 
   renderCount()
   editor.onChange(renderCount)
@@ -272,6 +288,46 @@ async function bootstrap(): Promise<void> {
       void window.api.chooseAutoUpdate(enabled ? 'enable' : 'later'),
     setAutoInstallOnQuit: (enabled) => void window.api.setAutoInstallOnQuit(enabled),
     skipUpdateVersion: () => void window.api.skipUpdateVersion(),
+    tableInsert: () => {
+      if (doc.kind === 'text' || editor.getMode() !== 'markdown') {
+        notify('纯文本模式不支持表格')
+        return
+      }
+      if (isTableGridPickerOpen()) return
+      openTableGridPicker({
+        anchor: el('#editor-host'),
+        onPick: (cols, rows) => {
+          const result = editor.insertTable(cols, rows)
+          if (!result.ok) {
+            notify(result.reason ?? '当前位置不支持插入表格')
+            editor.focus()
+            return
+          }
+          renderCount()
+          scheduleOutlineRefresh()
+          bind.autoSave.schedule()
+          editor.focus()
+        },
+        onClose: () => {
+          editor.focus()
+        }
+      })
+    },
+    tableAlign: (alignment) => {
+      if (doc.kind === 'text' || editor.getMode() !== 'markdown') {
+        notify('纯文本模式不支持表格')
+        return
+      }
+      const changed = editor.alignTable(alignment)
+      if (!changed) {
+        syncTableMenuState()
+        return
+      }
+      renderCount()
+      scheduleOutlineRefresh()
+      bind.autoSave.schedule()
+      editor.focus()
+    },
     get preferences() {
       return updatePreferences
     }
