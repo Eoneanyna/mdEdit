@@ -20,6 +20,8 @@ export interface MenuHandlers {
   setAutoDownloadUpdate: (enabled: boolean) => void
   setAutoInstallOnQuit: (enabled: boolean) => void
   skipUpdateVersion: () => void
+  tableInsert: () => void
+  tableAlign: (alignment: 'left' | 'center' | 'right') => void
   preferences: UpdaterPreferencesSnapshot
 }
 
@@ -43,7 +45,11 @@ export function wireMenu(handlers: MenuHandlers): void {
       void window.api.chooseAutoUpdate(handlers.preferences.autoDownload ? 'later' : 'enable'),
     'menu:update-install-on-quit': () =>
       void window.api.setAutoInstallOnQuit(!handlers.preferences.installOnQuit),
-    'menu:update-skip-version': () => handlers.skipUpdateVersion()
+    'menu:update-skip-version': () => handlers.skipUpdateVersion(),
+    'menu:table-insert': () => handlers.tableInsert(),
+    'menu:table-align-left': () => handlers.tableAlign('left'),
+    'menu:table-align-center': () => handlers.tableAlign('center'),
+    'menu:table-align-right': () => handlers.tableAlign('right')
   }
 
   for (const [channel, handler] of Object.entries(map)) {

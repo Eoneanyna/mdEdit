@@ -16,22 +16,31 @@ export const DIVIDER: PopupItem = { kind: 'divider' }
 /** 锚点可以是元素(贴其下方),也可以是鼠标坐标(用于右键菜单) */
 export type PopupAnchor = HTMLElement | { x: number; y: number }
 
-let current: { element: HTMLElement; anchor: PopupAnchor; getItems: () => PopupItem[] } | null =
-  null
+let current: {
+  element: HTMLElement
+  anchor: PopupAnchor
+  getItems: () => PopupItem[]
+  onClose?: () => void
+} | null = null
 
 function onOutside(event: MouseEvent): void {
-  if (current && !current.element.contains(event.target as Node)) dismissPopup()
+  if (current && !current.element.contains(event.target as Node)) dismissPopup('outside')
 }
 
 function onEscape(event: KeyboardEvent): void {
-  if (event.key === 'Escape') dismissPopup()
+  if (event.key === 'Escape') dismissPopup('escape')
 }
 
-export function dismissPopup(): void {
-  current?.element.remove()
+export type PopupDismissReason = 'action' | 'escape' | 'outside' | 'programmatic'
+
+export function dismissPopup(reason: PopupDismissReason = 'programmatic'): void {
+  const closing = current
   current = null
+  closing?.element.remove()
   document.removeEventListener('mousedown', onOutside, true)
   document.removeEventListener('keydown', onEscape, true)
+  closing?.onClose?.()
+  void reason
 }
 
 function build(getItems: () => PopupItem[]): HTMLElement {
@@ -125,14 +134,18 @@ function place(menu: HTMLElement, anchor: PopupAnchor): void {
  * 显示一个浮层菜单。传入工厂函数而非静态数组,
  * 这样 keepOpen 的项被点击后能重新取到最新的勾选态。
  */
-export function showPopup(anchor: PopupAnchor, getItems: () => PopupItem[]): void {
+export function showPopup(
+  anchor: PopupAnchor,
+  getItems: () => PopupItem[],
+  onClose?: () => void
+): void {
   dismissPopup()
 
   const menu = build(getItems)
   document.body.appendChild(menu)
   place(menu, anchor)
 
-  current = { element: menu, anchor, getItems }
+  current = { element: menu, anchor, getItems, onClose }
   document.addEventListener('mousedown', onOutside, true)
   document.addEventListener('keydown', onEscape, true)
 }

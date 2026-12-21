@@ -211,3 +211,108 @@
     color: #ff7b72;
   }
 }
+
+/* 插入表格网格选择器：固定浮层，不使用全屏遮罩，点击外部即关闭 */
+.table-picker-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 180;
+}
+
+.table-picker {
+  position: fixed;
+  width: 252px;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 24%);
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.table-picker__size {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.table-picker__grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+  margin-bottom: 10px;
+}
+
+.table-picker__cell {
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.table-picker__cell.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.table-picker__cell.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.table-picker__row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.table-picker__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-muted);
+}
+
+.table-picker__input {
+  width: 52px;
+  padding: 4px 6px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  outline: none;
+}
+
+.table-picker__input:focus {
+  border-color: var(--accent);
+}
+
+.table-picker__error {
+  min-height: 18px;
+  padding-top: 4px;
+  font-size: 12px;
+  color: #cf222e;
+}
+
+.table-picker__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.prompt__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (prefers-color-scheme: dark) {
+  .table-picker__error {
+    color: #ff7b72;
+  }
+}

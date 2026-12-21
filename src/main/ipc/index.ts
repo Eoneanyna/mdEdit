@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
-import type { ReadingProgress, UpdaterChoice } from '@shared/ipc'
+import type { ReadingProgress, TableMenuState, UpdaterChoice } from '@shared/ipc'
 import { updateDocState } from './close-guard'
+import { setTableMenuState } from '../menu'
 import { guard } from './guard'
 import { registerExternalIpc } from './external'
 import { registerFileIpc } from './files'
@@ -26,6 +27,12 @@ function registerWindowIpc(): void {
     window.setTitle(fileName ? `${dirty ? '● ' : ''}${fileName} — ${APP_NAME}` : APP_NAME)
     // 关窗拦截依赖这份状态判断是否需要挽留
     updateDocState(window, fileName, dirty)
+  })
+
+  // 渲染层同步当前文档/选区是否允许使用表格菜单（.txt 纯文本时置灰）
+  ipcMain.on('window:table-menu-state', (_event, state: TableMenuState) => {
+    if (!state || typeof state !== 'object') return
+    setTableMenuState(state)
   })
 
   ipcMain.on('file:watch', (event, filePaths: string[] | null) => {

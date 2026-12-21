@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import { app, BrowserWindow, dialog, Menu, type MenuItemConstructorOptions, shell } from 'electron'
-import type { MenuChannel } from '@shared/ipc'
+import type { MenuChannel, TableMenuState } from '@shared/ipc'
 import pkg from '../../package.json'
 import * as store from './store'
 import { appVersion } from './app-version'
@@ -25,6 +25,36 @@ const REPO_URL = pkg.homepage
  */
 function emit(channel: MenuChannel): void {
   BrowserWindow.getFocusedWindow()?.webContents.send(channel)
+}
+
+/**
+ * 「编辑 → 表格」子菜单的可用状态。渲染层会在文档/选区变化时同步，
+ * 菜单每次重建（最近文件、自动保存、更新偏好等）都必须沿用最新状态。
+ */
+let tableMenuState: TableMenuState = { markdown: true, inTable: false }
+
+export function setTableMenuState(state: TableMenuState): void {
+  const next = { markdown: Boolean(state.markdown), inTable: Boolean(state.inTable) }
+  if (next.markdown === tableMenuState.markdown && next.inTable === tableMenuState.inTable) return
+  tableMenuState = next
+  // 只原地更新四个菜单项的 enabled，避免每次选区变化都重建整个应用菜单
+  const menu = Menu.getApplicationMenu()
+  const edit = menu?.items.find((item) => item.label === '编辑')
+  const table = edit?.submenu?.items.find((item) => item.label === '表格')
+  const items = table?.submenu?.items ?? []
+  const byLabel: Record<string, boolean> = {
+    '插入表格…': next.markdown,
+    左对齐: next.markdown && next.inTable,
+    居中对齐: next.markdown && next.inTable,
+    右对齐: next.markdown && next.inTable
+  }
+  for (const item of items) {
+    if (item.label in byLabel) item.enabled = byLabel[item.label]!
+  }
+}
+
+export function getTableMenuState(): TableMenuState {
+  return tableMenuState
 }
 
 /** 最近打开子菜单。列表随每次读写变化,菜单需在其后重建 */
@@ -105,7 +135,33 @@ export function buildAppMenu(): void {
         { role: 'paste', label: '粘贴' },
         { role: 'selectAll', label: '全选' },
         { type: 'separator' },
-        { label: '查找', accelerator: 'CmdOrCtrl+F', click: () => emit('menu:find') }
+        { label: '查找', accelerator: 'CmdOrCtrl+F', click: () => emit('menu:find') },
+        { type: 'separator' },
+        {
+          label: '表格',
+          submenu: [
+            {
+              label: '插入表格…',
+              enabled: tableMenuState.markdown,
+              click: () => emit('menu:table-insert')
+            },
+            {
+              label: '左对齐',
+              enabled: tableMenuState.markdown && tableMenuState.inTable,
+              click: () => emit('menu:table-align-left')
+            },
+            {
+              label: '居中对齐',
+              enabled: tableMenuState.markdown && tableMenuState.inTable,
+              click: () => emit('menu:table-align-center')
+            },
+            {
+              label: '右对齐',
+              enabled: tableMenuState.markdown && tableMenuState.inTable,
+              click: () => emit('menu:table-align-right')
+            }
+          ]
+        }
       ]
     },
     {

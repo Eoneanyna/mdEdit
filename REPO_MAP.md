@@ -17,7 +17,7 @@
 ### 主进程（`src/main`）
 
 - `window.ts`：创建主窗口、加载 renderer、挂载关窗保护与外部链接拦截。
-- `menu.ts`：应用菜单；「帮助 → 检查更新…」通过 `menu:check-update` 发给渲染进程。
+- `menu.ts`：应用菜单；「帮助 → 检查更新…」通过 `menu:check-update` 发给渲染进程；「编辑 → 表格」子菜单（插入表格…、左对齐、居中对齐、右对齐）通过 `menu:table-*` 发给当前聚焦窗口，并根据渲染层同步的 `setTableMenuState` 置灰 `.txt` / 非表格场景。
 - `store.ts`：读写 `userData/settings.json`；默认值集中在 `DEFAULTS`，AI 密钥走 `safeStorage`。
 - `updater/`：`controller.ts` 更新状态机（检查/下载/取消/重试/安装、失败退避、离线与恢复、元数据校验回退、安装前停 RAG）；`scheduler.ts` 二十四小时单飞定时器；`platform.ts` 平台门控；`adapter.ts` electron-updater 无头适配；`startup.ts` 启动延迟；`errors.ts` 可读错误与元数据异常识别；`maintenance.ts` 缓存清理与本地更新日志；`ipc/update-settings.ts` 与 `ipc/index.ts` 负责偏好/跳过/取消/重试/安装/网络状态 IPC。
 - `update-checker.ts`：现有 GitHub Releases API 检查器，返回 `Result<UpdateCheckResult>`。
@@ -37,9 +37,9 @@
 - `app/app-events.ts`：关窗保存请求、外部改动、二次打开文件与启动恢复。
 - `app/status-bar.ts`：`notify` 轻提示、字数统计与文档状态展示。
 - `app/test-hooks.ts`：`--enable-test-hooks` 时挂载 `window.__actions` 等 E2E 钩子。
-- `editor/`：Crepe/ProseMirror 编辑器、纯文本模式、图片粘贴、表格/格式刷。
+- `editor/`：Crepe/ProseMirror 编辑器、纯文本模式、图片粘贴、表格/格式刷。表格相关：`table-commands.ts` 为右键、Crepe 工具栏与原生菜单共用的共享事务层（选区/行列解析、多行/多列删除、表头提升、整表删除、整列对齐、插入表格）；`table-menu.ts` 为单元格右键菜单与 `mousedown` 捕获阶段选区保护；`table-preserve.ts` 保持未修改表格逐字节不变。
 - `state/document.ts`、`state/tabs.ts`：文档脏标记基线与标签数据模型。
-- `ui/prompt.ts`、`ui/close-tab-dialog.ts`、`ui/dialog-shell.ts`、`ui/update-dialog.ts`：通用输入/三选一/检查更新对话框；`dialog-shell.ts` 支持 `modal: false` 的非模态 `.update-notice` 提示（不创建遮罩、不捕获 Esc、不抢焦点），`update-dialog.ts` 支持展示元数据回退原因 `notice`。
+- `ui/prompt.ts`、`ui/close-tab-dialog.ts`、`ui/dialog-shell.ts`、`ui/update-dialog.ts`：通用输入/三选一/检查更新对话框；`dialog-shell.ts` 支持 `modal: false` 的非模态 `.update-notice` 提示（不创建遮罩、不捕获 Esc、不抢焦点），`update-dialog.ts` 支持展示元数据回退原因 `notice`。`ui/popup.ts` 为通用浮层菜单（支持关闭后回调恢复焦点）；`ui/table-grid-picker.ts` 为插入表格的图形化网格选择器（10×10 hover 网格 + 自定义行列输入与校验）。
 - `app/update-flow.ts`：自动更新状态 → 界面映射；首次发现选择、下载进度/完成非模态提示、稍后处理、离线/恢复提示、元数据异常回退手动下载页，并在 `online`/`offline` 事件同步网络状态到主进程。
 - `ai/`：AI 面板、会话、模型配置、发送流程与面板渲染。
 

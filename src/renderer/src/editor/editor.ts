@@ -1,15 +1,26 @@
 import { Crepe } from '@milkdown/crepe'
 import type { Ctx } from '@milkdown/kit/ctx'
 import {
+  SchemaReady,
+  commandsCtx,
   editorViewCtx,
   editorViewOptionsCtx,
+  editorViewTimerCtx,
+  nodeViewCtx,
   remarkStringifyOptionsCtx
 } from '@milkdown/kit/core'
 import { remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
-import { remarkGFMPlugin } from '@milkdown/kit/preset/gfm'
-import { TextSelection } from '@milkdown/kit/prose/state'
-import type { EditorView } from '@milkdown/kit/prose/view'
-import { replaceAll } from '@milkdown/kit/utils'
+import {
+  deleteSelectedCellsCommand,
+  remarkGFMPlugin,
+  setAlignCommand,
+  tableCellSchema,
+  tableHeaderSchema
+} from '@milkdown/kit/preset/gfm'
+import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state'
+import { isInTable } from '@milkdown/kit/prose/tables'
+import type { EditorView, NodeView, NodeViewConstructor } from '@milkdown/kit/prose/view'
+import { $prose, addTimer, replaceAll } from '@milkdown/kit/utils'
 import { displayWidth } from './display-width'
 import type { AiSource } from '@shared/ipc'
 import { revealCitation, type CitationMatch } from './citation'
@@ -33,6 +44,13 @@ import {
 import { attachTableContextMenu } from './table-menu'
 import { PlainTextEditor } from './plain-text-editor'
 import { extractTableBlocks, preserveOriginalTables, type TableBlock } from './table-preserve'
+import {
+  alignTableColumns,
+  deleteSelection,
+  insertTable as insertTableTransaction,
+  type InsertTableResult,
+  type TableAlignment
+} from './table-commands'
 
 /** 编辑器内容变化的回调 */
 export type MarkdownChangeHandler = (markdown: string) => void
@@ -110,6 +128,16 @@ export interface EditorHandle {
   setCursor: (pos: number) => void
   /** 订阅格式刷的激活状态,供状态栏给出提示 */
   onFormatPainterChange: (handler: (active: boolean) => void) => void
+  /** 整列对齐（共享表格事务层） */
+  alignTable: (alignment: TableAlignment) => boolean
+  /** 插入表格（共享表格事务层） */
+  insertTable: (cols: number, rows: number) => InsertTableResult
+  /** 订阅「选区/光标是否位于表格内」的变化，用于同步原生表格菜单的可用状态 */
+  onTableMenuStateChange: (handler: (inTable: boolean) => void) => void
+  /** 测试接缝:取底层 ProseMirror 视图（仅 markdown 模式） */
+  getView?: () => EditorView | null
+  /** 测试接缝:取 Milkdown 上下文 */
+  getEditorContext?: () => Ctx
   /** 释放编辑器 */
   destroy: () => Promise<void>
 }
@@ -141,6 +169,7 @@ export async function createEditor(
     }
   }
   let painterListener: (active: boolean) => void = () => {}
+  const tableMenuListeners: Array<(inTable: boolean) => void> = []
   let mode: EditorMode = 'markdown'
   let originalTables: TableBlock[] = extractTableBlocks(defaultValue)
   let tableCacheInput: string | null = null
@@ -200,17 +229,111 @@ export async function createEditor(
     }))
   })
 
+  // 新表默认无显式对齐（D4）:GFM schema 默认 "left" 会写成 :- ,
+  // 这里把单元格 alignment 的默认值改为 null,并仅在显式设置时输出 text-align。
+  crepe.editor.config((ctx) => {
+    const originalCell = ctx.get(tableCellSchema.key)
+    const originalHeader = ctx.get(tableHeaderSchema.key)
+    const patchAttrs = (attrs: Record<string, { default?: unknown; getFromDOM?: (dom: HTMLElement) => unknown; setDOMAttr?: (value: unknown, attrs: Record<string, string>) => void }>) => ({
+      ...attrs,
+      alignment: {
+        default: null,
+        getFromDOM: (dom: HTMLElement) => dom.style.textAlign || null,
+        setDOMAttr: (value: unknown, attrs: Record<string, string>) => {
+          if (value) attrs.style = `text-align: ${String(value)}`
+        }
+      }
+    })
+    ctx.set(tableCellSchema.key, (innerCtx) => {
+      const base = originalCell(innerCtx)
+      return { ...base, attrs: patchAttrs((base.attrs ?? {}) as never) }
+    })
+    ctx.set(tableHeaderSchema.key, (innerCtx) => {
+      const base = originalHeader(innerCtx)
+      return { ...base, attrs: patchAttrs((base.attrs ?? {}) as never) }
+    })
+  })
+
+  // Crepe 的 tableBlockView 在 SchemaReady 之后才把 'table' 注册进 nodeViewCtx,
+  // 而 EditorView 要等 editorViewTimerCtx 中的全部 timer 完成后才读取 nodeViewCtx。
+  // 因此把 stopEvent 修补放进注入 editorViewTimerCtx 的 timer,确保在 EditorView 创建前生效:
+  // 原实现会在 mousedown/pointerdown 拦截单元格事件（含右键与拖选）,
+  // 导致 prosemirror-tables 收不到事件、无法建立/保持多行多列 CellSelection。
+  crepe.editor.use(
+    addTimer(
+      async (ctx) => {
+        await ctx.wait(SchemaReady)
+        let found = false
+        for (let attempt = 0; attempt < 50; attempt++) {
+          if (ctx.get(nodeViewCtx).some(([id]) => id === 'table')) {
+            found = true
+            break
+          }
+          await Promise.resolve()
+        }
+        if (!found) return
+        const wrapFactory = (originalFactory: NodeViewConstructor): NodeViewConstructor => {
+          return (node, view, getPos, decorations, innerDecos) => {
+            const nodeView: NodeView = originalFactory(node, view, getPos, decorations, innerDecos)
+            const originalStop = nodeView.stopEvent?.bind(nodeView)
+            nodeView.stopEvent = (event) => {
+              if (event.type === 'mousedown' || event.type === 'pointerdown') {
+                const target = event.target
+                if (target instanceof Element && target.closest('button')) return true
+                // 单元格上的鼠标按下交给 ProseMirror / prosemirror-tables 处理,
+                // 否则多行/多列 CellSelection 会被折叠为单格
+                return false
+              }
+              return originalStop ? originalStop(event) : false
+            }
+            return nodeView
+          }
+        }
+        ctx.update(nodeViewCtx, (views) =>
+          views.map(([id, factory]) => (id === 'table' ? [id, wrapFactory(factory)] : [id, factory]))
+        )
+      },
+      editorViewTimerCtx,
+      'MDEDIT_TABLE_NODEVIEW_PATCH'
+    )
+  )
+
   // 2) 该插件会把空段落序列化成 <br />,导致 HTML 标签混进 Markdown 源码,移除之
   await crepe.editor.remove(remarkPreserveEmptyLinePlugin)
 
   // 查找高亮与格式刷以 ProseMirror 插件实现,须在创建前注册
   crepe.editor.use(searchPlugin)
   crepe.editor.use(createFormatPainterPlugin((active) => painterListener(active)))
+  crepe.editor.use(
+    $prose(() => new Plugin({
+      key: new PluginKey('MDEDIT_TABLE_MENU_STATE'),
+      view: () => ({
+        update: (currentView, prevState) => {
+          if (currentView.state.selection === prevState.selection && currentView.state.doc === prevState.doc) return
+          const inside = isInTable(currentView.state)
+          for (const listener of tableMenuListeners) listener(inside)
+        }
+      })
+    }))
+  )
 
   await crepe.create()
 
   const ctx: Ctx = crepe.editor.action((c) => c)
   const view = ctx.get(editorViewCtx)
+
+  // P-2：Crepe 工具栏的删除/对齐按钮在 pointerdown 时动态从 commandsCtx 取命令,
+  // 这里把两个命令替换为共享事务层,使右键、Crepe 工具栏与原生菜单规则一致。
+  const manager = ctx.get(commandsCtx)
+  manager.create(deleteSelectedCellsCommand.key, () => (state, dispatch) => {
+    if (!dispatch) return true
+    return deleteSelection(view)
+  })
+  manager.create(setAlignCommand.key, (alignment?: TableAlignment) => (state, dispatch) => {
+    if (!dispatch) return true
+    return alignTableColumns(view, alignment ?? 'left')
+  })
+
   const detachTableMenu = attachTableContextMenu(view, () => ctx)
   // 单击图片用系统看图程序打开;仅图片块生效,不影响文本选中与编辑
   const onImageClick = (event: MouseEvent): void => {
@@ -354,7 +477,27 @@ export async function createEditor(
       painterListener = handler
     },
 
+    alignTable: (alignment) => {
+      if (mode !== 'markdown') return false
+      return withView((currentView) => alignTableColumns(currentView, alignment))
+    },
+
+    insertTable: (cols, rows) => {
+      if (mode !== 'markdown') return { ok: false, reason: '纯文本模式不支持表格' }
+      return withView((currentView) => insertTableTransaction(currentView, cols, rows))
+    },
+
+    onTableMenuStateChange: (handler) => {
+      tableMenuListeners.push(handler)
+    },
+
+    getView: () => (mode === 'markdown' ? view : null),
+    getEditorContext: () => ctx,
+
     destroy: async () => {
+      // Crepe 工具栏按钮的 pointerdown 会排一个 rAF 回焦；等这一帧跑完再销毁上下文，
+      // 避免 rAF 在 editorViewCtx 已被移除后访问它。
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
       root.removeEventListener('click', onImageClick)
       detachTableMenu()
       plainEditor.destroy()

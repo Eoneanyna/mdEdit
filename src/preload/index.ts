@@ -133,6 +133,10 @@ const api: RendererApi = {
     ipcRenderer.send('window:document-state', fileName, dirty)
   },
 
+  setTableMenuState: (state) => {
+    ipcRenderer.send('window:table-menu-state', state)
+  },
+
   getRecentFiles: (): Promise<string[]> => ipcRenderer.invoke('file:recent'),
 
   onOpenRecent: (handler: (filePath: string) => void): (() => void) =>
