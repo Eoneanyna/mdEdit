@@ -147,7 +147,7 @@ jobs:
           # 未配置签名证书。不关掉自动查找的话,macOS 上会因找不到签名身份而失败
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-${{ matrix.os }}
           path: ${{ matrix.artifacts }}
