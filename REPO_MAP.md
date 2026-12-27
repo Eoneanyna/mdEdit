@@ -91,6 +91,7 @@
 - `npm run typecheck`：Node 与 Web 两套 `tsc --noEmit`。
 - `npm run test:unit`：Vitest，`src/**/*.test.ts`，默认 jsdom，纯 Node 用例加 `// @vitest-environment node`。
 - `npx playwright test` 先构建，再通过 `e2e/helpers.ts` 串行启动独立的 Electron 测试实例。`--enable-test-hooks` 和 `--background-test` 同时生效时窗口保持隐藏且不能获取系统焦点。测试需要模拟原生对话框响应，不依赖真实外网。
+- `.github/workflows/ci.yml` 在 PR 和主分支推送时验证三个桌面平台。同一 PR 的新提交替换旧运行。端到端测试失败时，Actions 的 `e2e-failures-<平台>-<尝试次数>` 附件保留 7 天，可查看 `error-context.md` 和窗口尚可用时截取的 `failure.png`。
 - `e2e/workbench.spec.ts` 覆盖布局、外观、键盘导航与首图。`e2e/workspace-search.spec.ts` 覆盖搜索与定位。`e2e/draft-guard.spec.ts` 覆盖后台草稿和关窗保护。
 - `npm run build`：构建 main/preload/renderer 到 `out/`。
 - `npm run build:win` / `build:mac` / `build:linux`：先构建并打包 RAG，再调用 electron-builder（本地验证需对应平台工具链）。

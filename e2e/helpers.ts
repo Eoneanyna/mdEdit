@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { _electron as electron, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -171,7 +171,9 @@ export async function launchApp(
   // CI 的 Linux 容器未配置 SUID sandbox helper,不关掉沙箱 Electron 会直接 fatal 退出。
   // 仅测试环境使用,不影响正式产物的安全设置。
   if (process.platform === 'linux') args.push('--no-sandbox')
-  const app = await electron.launch({ args, cwd: root, env: { ...process.env, ...options.env } })
+  const env = Object.fromEntries(Object.entries({ ...process.env, ...options.env })
+    .filter((entry): entry is [string, string] => entry[1] !== undefined))
+  const app = await electron.launch({ args, cwd: root, env })
   // 启动后立刻监听,保证 dispose 一定能等到这个信号(而不是自己再去注册一个
   // 可能已经错过事件的监听器)。
   const closed = new Promise<void>((resolve) => {
@@ -181,7 +183,22 @@ export async function launchApp(
       resolve()
     }
   })
-  const dispose = () => killApp(app, closed)
+  const dispose = async (): Promise<void> => {
+    try {
+      // 手动启动的 Electron 窗口会在 afterEach 退出，需要在清理前保存失败现场。
+      if (process.env.CI) {
+        const info = test.info()
+        const win = app.windows()[0]
+        if (win && !win.isClosed() && (info.status === 'failed' || info.status === 'timedOut')) {
+          await win.screenshot({ path: info.outputPath('failure.png'), timeout: 5000, scale: 'css' })
+        }
+      }
+    } catch (error) {
+      console.warn('无法保存失败界面', error instanceof Error ? error.message : '')
+    } finally {
+      await killApp(app, closed)
+    }
+  }
   try {
     const win = await app.firstWindow()
     // 原生对话框独立于窗口可见性。用例需要时自行模拟用户选择。
