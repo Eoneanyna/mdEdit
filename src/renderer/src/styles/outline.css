@@ -1,7 +1,11 @@
 /* 大纲面板与整节拖动反馈。 */
 
-.outline__item {
-  padding: 3px 10px 3px 0;
+.sidebar .outline__item {
+  display: block;
+  text-align: left;
+  width: 100%;
+  padding: 6px 10px 6px 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
   font-size: 13px;
   line-height: 1.5;
   color: var(--fg-muted);
@@ -12,19 +16,19 @@
   border-left: 2px solid transparent;
 }
 
-.outline__item:hover {
+.sidebar .outline__item:hover {
   background: var(--bg-hover);
   color: var(--fg);
 }
 
-.outline__item.is-active {
+.sidebar .outline__item.is-active {
   color: var(--accent);
   border-left-color: var(--accent);
   background: var(--accent-soft);
 }
 
 /* 层级越深字号越小,一眼看出结构 */
-.outline__item--h1 {
+.sidebar .outline__item--h1 {
   font-size: 13px;
   font-weight: 600;
   color: var(--fg);
@@ -47,7 +51,7 @@
 }
 
 /* 大纲拖动:整节(含子标题与正文)一起搬到落点 */
-.outline__item[draggable='true'] {
+.sidebar .outline__item[draggable='true'] {
   cursor: grab;
 }
 .outline__item.is-dragging {

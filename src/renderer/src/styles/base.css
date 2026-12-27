@@ -1,45 +1,42 @@
-/* 主题变量与全局基础样式:浅色为基线,暗色跟随系统偏好覆盖。 */
-
+/* 纸墨 · 暖白纸面，青灰工具区，墨绿表示当前操作。 */
 :root {
-  --bg: #ffffff;
-  --bg-subtle: #f6f7f9;
-  --bg-hover: #eaeef2;
-  --fg: #1f2328;
-  --fg-muted: #656d76;
-  --border: #d8dee4;
-  --accent: #0969da;
-  --accent-soft: #ddf4ff;
-
-  --kind-markdown: #0969da;
-  --kind-text: #6e7781;
-  --kind-word: #2b579a;
-  --kind-excel: #1d6f42;
-
-  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC',
-    'Hiragino Sans GB', sans-serif;
+  color-scheme: light dark;
+  --bg: light-dark(#fffefa, #1b201f);
+  --bg-subtle: light-dark(#f2f5f2, #222927);
+  --bg-hover: light-dark(#e5ebe7, #303a37);
+  --fg: light-dark(#202c29, #e4ebe7);
+  --fg-muted: light-dark(#576962, #a8bab2);
+  --border: light-dark(#dce4df, #36443f);
+  --accent: light-dark(#11695c, #83d6bb);
+  --on-accent: light-dark(#fff, #102c25);
+  --accent-soft: light-dark(#dbede6, #253f37);
+  --warn: light-dark(#9a540b, #ffbf73);
+  --error: light-dark(#b53732, #ff9b8f);
+  --kind-markdown: var(--accent);
+  --kind-text: var(--fg-muted);
+  --kind-word: light-dark(#2b579a, #9ac2fe);
+  --kind-excel: light-dark(#1d6f42, #68cc90);
+  --shadow: 0 10px 32px rgb(16 38 31 / 14%), 0 1px 4px rgb(16 38 31 / 7%);
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
+    'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --font-prose: var(--font-ui);
   --font-mono: 'Cascadia Code', Consolas, 'SF Mono', Menlo, monospace;
-
-  --sidebar-width: 240px;
-  --status-height: 28px;
+  --text-size: 16px;
+  --measure: 812px;
+  --sidebar-width: 248px;
+  --status-height: 36px;
+  --bar-height: 48px;
+  --radius: 7px;
+  accent-color: var(--accent);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1c2128;
-    --bg-subtle: #22272e;
-    --bg-hover: #2d333b;
-    --fg: #dfe3e8;
-    --fg-muted: #909dab;
-    --border: #373e47;
-    --accent: #539bf5;
-    --accent-soft: #1c2f47;
-
-    --kind-markdown: #6cb6ff;
-    --kind-text: #909dab;
-    --kind-word: #6a9fe0;
-    --kind-excel: #57ab5a;
-  }
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+:root[data-typeface='serif'] {
+  --font-prose: Georgia, 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', SimSun, serif;
 }
+:root[data-measure='compact'] { --measure: 692px; }
+:root[data-measure='wide'] { --measure: 1040px; }
 
 * {
   margin: 0;
@@ -47,16 +44,46 @@
   box-sizing: border-box;
 }
 
-html,
-body,
-#app {
-  height: 100%;
-}
-
+html, body, #app { height: 100%; }
 body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-ui);
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.ui-icon { flex: none; vertical-align: middle; pointer-events: none; }
+:where(.sidebar, .workbench__bar, .status, .ai-drawer__header, #source-dialog) button {
+  font-family: inherit;
+  color: inherit;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+:where(.sidebar, .workbench__bar, .status, .ai-drawer__header, #source-dialog) .icon-btn {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 32px;
+  border-radius: var(--radius);
+  color: var(--fg-muted);
+}
+.icon-btn .ui-icon { width: 18px; height: 18px; }
+:where(.sidebar, .workbench__bar, .status, .ai-drawer__header, #source-dialog) .icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+:where(button, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+:where(.sidebar, .editor-pane, .ai-drawer, .tab-bar, #source-text, .popup) {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--fg-muted) 34%, transparent) transparent;
 }

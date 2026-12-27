@@ -68,6 +68,10 @@ export function createAiPanelWiring(
   const toggle = (force?: boolean): void => {
     open = force === undefined ? !open : force
     drawer?.classList.toggle('is-open', open)
+    if (drawer) drawer.inert = !open
+    document.getElementById('btn-ai')?.setAttribute('aria-expanded', String(open))
+    if (open) document.getElementById('ai-question')?.focus()
+    else editor.focus()
   }
   close?.addEventListener('click', () => toggle(false))
 

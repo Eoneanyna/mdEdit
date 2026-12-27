@@ -1,8 +1,9 @@
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ipcMain } from 'electron'
-import { type FileEntry, type FileKind, kindOf } from '@shared/ipc'
+import { type FileEntry, type FileKind, type WorkspaceSearchRequest, kindOf } from '@shared/ipc'
 import * as store from '../store'
+import { searchWorkspace } from '../workspace-search'
 import { pickOnePath } from './dialogs'
 import { guard } from './guard'
 
@@ -54,6 +55,27 @@ export function registerWorkspaceIpc(): void {
   })
 
   ipcMain.handle('workspace:read-dir', (_event, dirPath: string) => guard(() => readDir(dirPath)))
+
+  // 不接受渲染层传入的根目录。每个窗口最多保留一轮搜索。
+  const searches = new WeakMap<Electron.WebContents, AbortController>()
+  ipcMain.on('workspace:cancel-search', ({ sender }) => searches.get(sender)?.abort())
+  ipcMain.handle('workspace:search', ({ sender }, request: WorkspaceSearchRequest) => guard(async () => {
+    searches.get(sender)?.abort()
+    const workspace = store.getLastWorkspace()
+    if (!workspace) throw new Error('请先打开工作区文件夹')
+    const controller = new AbortController()
+    const cancel = (): void => controller.abort()
+    searches.set(sender, controller)
+    sender.once('destroyed', cancel)
+    try {
+      const result = await searchWorkspace(workspace, request, controller.signal)
+      if (workspace !== store.getLastWorkspace()) throw new Error('工作区已切换，请重新搜索')
+      return result
+    } finally {
+      sender.off('destroyed', cancel)
+      if (searches.get(sender) === controller) searches.delete(sender)
+    }
+  }))
 
   ipcMain.handle('workspace:get-filter', () => store.getFileFilter())
 

@@ -1,5 +1,6 @@
 import { type FileEntry, type FileKind, isEditableKind } from '@shared/ipc'
 import { baseName } from '../utils/path'
+import { icon } from '../ui/icons'
 
 interface TreeNode {
   entry: FileEntry
@@ -16,13 +17,7 @@ export interface FileTreeCallbacks {
   /** 右键。entry 为 null 表示点在树的空白处 */
   onContextMenu: (entry: FileEntry | null, point: { x: number; y: number }) => void
   onError: (message: string) => void
-}
-
-const ICON_TEXT: Record<FileKind, string> = {
-  markdown: 'M',
-  text: 'T',
-  word: 'W',
-  excel: 'X'
+  onRootChange?: () => void
 }
 
 /**
@@ -39,6 +34,35 @@ export class FileTree {
     private readonly container: HTMLElement,
     private readonly callbacks: FileTreeCallbacks
   ) {
+    this.container.addEventListener('keydown', event => {
+      const current = (event.target as Element).closest<HTMLElement>('.tree__row')
+      if (!current || event.ctrlKey || event.altKey || event.metaKey) return
+      const rows = [...this.#rows.values()]
+      const index = rows.indexOf(current)
+      const expanded = current.getAttribute('aria-expanded')
+      let next: HTMLElement | undefined
+      switch (event.key) {
+        case 'ArrowDown': next = rows[index + 1]; break
+        case 'ArrowUp': next = rows[index - 1]; break
+        case 'Home': next = rows[0]; break
+        case 'End': next = rows.at(-1); break
+        case 'ArrowRight':
+          if (expanded === 'false') current.click()
+          else if (expanded === 'true') next = current.nextElementSibling?.querySelector<HTMLElement>('.tree__row') ?? undefined
+          break
+        case 'ArrowLeft':
+          if (expanded === 'true') current.click()
+          else next = current.closest('.tree__children')?.parentElement?.querySelector<HTMLElement>('.tree__row') ?? undefined
+          break
+        case 'Enter': case ' ': current.click(); break
+        default: return
+      }
+      event.preventDefault()
+      next?.focus()
+    })
+    this.container.addEventListener('focusin', event => {
+      for (const row of this.#rows.values()) row.tabIndex = row === event.target ? 0 : -1
+    })
     // 空白处右键。落在某一行上的右键由该行自己处理并阻止冒泡
     this.container.addEventListener('contextmenu', (event) => {
       event.preventDefault()
@@ -58,6 +82,7 @@ export class FileTree {
       expanded: true
     }
     this.#render()
+    this.callbacks.onRootChange?.()
   }
 
   /** 设置类型筛选,传 null 表示显示全部 */
@@ -81,6 +106,7 @@ export class FileTree {
     this.#activePath = path
     for (const [rowPath, element] of this.#rows) {
       element.classList.toggle('is-active', rowPath === path)
+      element.setAttribute('aria-selected', String(rowPath === path))
     }
   }
 
@@ -128,6 +154,8 @@ export class FileTree {
 
   #render(): void {
     const scrollTop = this.container.scrollTop
+    const focusPath = this.container.contains(document.activeElement)
+      ? (document.activeElement as HTMLElement).title : null
     this.container.innerHTML = ''
     this.#rows.clear()
 
@@ -146,37 +174,44 @@ export class FileTree {
 
     const list = document.createElement('ul')
     list.className = 'tree'
+    list.setAttribute('role', 'tree')
+    list.setAttribute('aria-label', '工作区文件')
     for (const child of visible) {
       list.appendChild(this.#renderNode(child, 0))
     }
     this.container.appendChild(list)
+    const active = this.#rows.get(this.#activePath ?? '') ?? list.querySelector<HTMLElement>('.tree__row')
+    if (active) active.tabIndex = 0
+    if (focusPath) this.#rows.get(focusPath)?.focus({ preventScroll: true })
     this.container.scrollTop = scrollTop
   }
 
   #renderNode(node: TreeNode, depth: number): HTMLElement {
     const item = document.createElement('li')
     item.className = 'tree__item'
+    item.setAttribute('role', 'none')
 
     const row = document.createElement('div')
     row.className = 'tree__row'
+    row.tabIndex = -1
+    row.setAttribute('role', 'treeitem')
+    row.setAttribute('aria-level', String(depth + 1))
+    row.setAttribute('aria-selected', String(node.entry.path === this.#activePath))
+    if (node.entry.isDirectory) row.setAttribute('aria-expanded', String(node.expanded))
     row.style.paddingLeft = `${6 + depth * 14}px`
     row.title = node.entry.path
     if (node.entry.path === this.#activePath) row.classList.add('is-active')
 
     const arrow = document.createElement('span')
     arrow.className = 'tree__arrow'
-    arrow.textContent = node.entry.isDirectory ? (node.expanded ? '▾' : '▸') : ''
+    if (node.entry.isDirectory) arrow.innerHTML = icon('chevron')
     row.appendChild(arrow)
 
-    // 目录的展开状态已由前面的箭头表达,这里只给文件加类型标记,
-    // 但占位元素仍保留,以保证目录与文件的名称左边缘对齐
-    const icon = document.createElement('span')
-    icon.className = 'tree__icon'
-    if (!node.entry.isDirectory && node.entry.kind) {
-      icon.classList.add(`tree__icon--${node.entry.kind}`)
-      icon.textContent = ICON_TEXT[node.entry.kind]
-    }
-    row.appendChild(icon)
+    const glyph = document.createElement('span')
+    glyph.className = 'tree__icon'
+    glyph.innerHTML = icon(node.entry.isDirectory ? node.expanded ? 'open' : 'folder' : 'file')
+    if (node.entry.kind) glyph.classList.add('tree__icon--' + node.entry.kind)
+    row.appendChild(glyph)
 
     const name = document.createElement('span')
     name.className = 'tree__name'
@@ -208,6 +243,7 @@ export class FileTree {
     if (node.entry.isDirectory && node.expanded && node.children) {
       const sublist = document.createElement('ul')
       sublist.className = 'tree__children'
+      sublist.setAttribute('role', 'group')
       for (const child of node.children) {
         if (!this.#matchesFilter(child.entry)) continue
         sublist.appendChild(this.#renderNode(child, depth + 1))

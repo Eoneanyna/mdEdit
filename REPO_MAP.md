@@ -23,6 +23,7 @@
 - `update-checker.ts`：现有 GitHub Releases API 检查器，返回 `Result<UpdateCheckResult>`。
 - `app-version.ts`：打包后读 `app.getVersion()`，开发态回退 `package.json`。
 - `ipc/`：按领域注册 IPC；`ipc/guard.ts` 把异常收敛为 `Result`；`ipc/close-guard.ts` 处理未保存关闭确认。
+- `workspace-search.ts` 与 `ipc/workspace.ts` 负责当前工作区文件名和正文搜索，限制遍历与读取量，支持取消。此路径独立于 AI 与 Python 检索服务。
 - `ipc/index.ts`：窗口/IOS 基础 IPC 与 `update:check`、`app:get-version` 等注册入口。
 - `ai/`：模型提供方、本地/联网检索、会话上下文、个人偏好与 RAG 子进程管理。
 - `pending-file.ts`：双击文件/命令行文件参数暂存与解析。
@@ -30,10 +31,12 @@
 ### 渲染进程（`src/renderer/src`）
 
 - `app/dom.ts`：应用骨架 `APP_SHELL_HTML` 与 `el`/`requireRoot` 查询工具。
+- `app/workbench.ts` 管理侧栏、专注模式、最近文件、只读源码预览与窄窗切换。`app/appearance.ts` 将显示偏好存入本机 `localStorage`。
+- `search/workspace-search.ts` 处理搜索模式、键盘选择、请求取消与定位。Markdown 定位复用 `editor/citation.ts`，纯文本定位走 `editor/plain-text-editor.ts`。
 - `app/menu-wiring.ts`：`MenuChannel` → 应用动作映射。
 - `app/tab-manager.ts`：多标签状态、切换快照、脏标签关闭/保存保护 `closeAllForWindow`。
-- `app/file-actions.ts`：打开/另存/导出与 `confirmDiscard` 放弃确认。
-- `app/auto-save.ts`：停止输入后自动保存。
+- `app/file-actions.ts` 处理打开、另存与导出。手动及自动保存按标签串行，通过 `saveSnapshot` 和 `commitSave` 关联内容与写盘回执，同路径写入由主进程检查磁盘原文。
+- `app/auto-save.ts` 按标签计时。发生外部冲突时 `tab-manager.keepLocalCopy` 解除路径关联，保留内存草稿。
 - `app/app-events.ts`：关窗保存请求、外部改动、二次打开文件与启动恢复。
 - `app/status-bar.ts`：`notify` 轻提示、字数统计与文档状态展示。
 - `app/test-hooks.ts`：`--enable-test-hooks` 时挂载 `window.__actions` 等 E2E 钩子。
@@ -66,9 +69,10 @@
 
 ## 设计 Token（`src/renderer/src/styles/base.css`）
 
-- 颜色：`--bg`、`--bg-subtle`、`--bg-hover`、`--fg`、`--fg-muted`、`--border`、`--accent`、`--accent-soft`、`--kind-*`；暗色由 `prefers-color-scheme: dark` 覆盖。
-- 字体：`--font-ui`、`--font-mono`；正文默认 14px，浮层/对话框常用 13px，辅助提示 12px/11px。
-- 尺寸：`--sidebar-width`、`--status-height`；浮层圆角/阴影/间距沿用 `overlays.css` 现有写法。
+- [纸墨设计说明](docs/writing-workspace.md)记录布局与操作原则。品牌图直接引用 `build/icon.png`，操作图标集中在 `ui/icons.ts`。
+- 颜色由 `color-scheme` 与 `light-dark()` 控制，默认跟随系统。复用 `--bg`、`--bg-subtle`、`--fg`、`--fg-muted`、`--border`、`--accent`、`--accent-soft`、`--kind-*`。
+- `--font-ui` 用于界面，`--font-prose` 用于正文，`--font-mono` 用于代码。界面默认 14px，正文默认 16px。
+- 布局使用 `--measure`、`--sidebar-width`、`--bar-height`、`--status-height`，浮层复用 `--radius` 和 `--shadow`。
 - 约定：新增样式优先复用变量与 `.prompt*`/`.update-dialog*` 类，不新增硬编码色值、间距、字号或域名/路径。
 
 ## 配置与发布
@@ -81,7 +85,8 @@
 
 - `npm run typecheck`：Node 与 Web 两套 `tsc --noEmit`。
 - `npm run test:unit`：Vitest，`src/**/*.test.ts`，默认 jsdom，纯 Node 用例加 `// @vitest-environment node`。
-- `npx playwright test`：globalSetup 先 `electron-vite build`，串行启动真实 Electron；E2E 断言不得依赖真实外网。
+- `npx playwright test` 先构建，再通过 `e2e/helpers.ts` 串行启动独立的 Electron 测试实例。`--enable-test-hooks` 和 `--background-test` 同时生效时窗口保持隐藏且不能获取系统焦点。测试需要模拟原生对话框响应，不依赖真实外网。
+- `e2e/workbench.spec.ts` 覆盖布局、外观、键盘导航与首图。`e2e/workspace-search.spec.ts` 覆盖搜索与定位。`e2e/draft-guard.spec.ts` 覆盖后台草稿和关窗保护。
 - `npm run build`：构建 main/preload/renderer 到 `out/`。
 - `npm run build:win` / `build:mac` / `build:linux`：先构建并打包 RAG，再调用 electron-builder（本地验证需对应平台工具链）。
 - 临时笔记放 `.ai-scratch/`（已 gitignore）；不要新增零散 Markdown，验收后再更新核心文档。

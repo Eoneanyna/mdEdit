@@ -13,6 +13,10 @@ export interface MenuHandlers {
   saveAs: () => void
   exportAs: (target: 'text' | 'markdown') => void
   toggleOutline: () => void
+  toggleSidebar: () => void
+  toggleFocus: () => void
+  quickOpen: () => void
+  searchWorkspace: () => void
   toggleAi: () => void
   openFind: () => void
   checkUpdates: () => void
@@ -36,6 +40,10 @@ export function wireMenu(handlers: MenuHandlers): void {
     'menu:export-text': () => handlers.exportAs('text'),
     'menu:export-markdown': () => handlers.exportAs('markdown'),
     'menu:toggle-outline': () => handlers.toggleOutline(),
+    'menu:toggle-sidebar': handlers.toggleSidebar,
+    'menu:toggle-focus': handlers.toggleFocus,
+    'menu:quick-open': handlers.quickOpen,
+    'menu:workspace-search': handlers.searchWorkspace,
     'menu:ai-toggle': () => handlers.toggleAi(),
     'menu:find': () => handlers.openFind(),
     'menu:check-update': () => handlers.checkUpdates(),

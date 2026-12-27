@@ -121,7 +121,7 @@ async function killApp(app: ElectronApplication, closed: Promise<void>): Promise
   if (pid !== undefined) {
     if (process.platform === 'win32') {
       try {
-        execFileSync('taskkill', ['/f', '/t', '/pid', String(pid)], { stdio: 'ignore' })
+        execFileSync('taskkill', ['/f', '/t', '/pid', String(pid)], { stdio: 'ignore', windowsHide: true })
       } catch {
         // 进程可能已退出
       }
@@ -163,7 +163,11 @@ export async function launchApp(
 ): Promise<AppHarness> {
   const userData = options.userData ?? mkdtempSync(join(tmpdir(), 'mdedit-e2e-'))
   // 末尾的附加参数可模拟「双击文件」时系统传入的文档路径
-  const args = [MAIN, `--user-data-dir=${userData}`, '--enable-test-hooks', ...(options.args ?? [])]
+  const args = [
+    MAIN, `--user-data-dir=${userData}`, '--enable-test-hooks', '--background-test',
+    '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling', ...(options.args ?? [])
+  ]
   // CI 的 Linux 容器未配置 SUID sandbox helper,不关掉沙箱 Electron 会直接 fatal 退出。
   // 仅测试环境使用,不影响正式产物的安全设置。
   if (process.platform === 'linux') args.push('--no-sandbox')
@@ -177,14 +181,33 @@ export async function launchApp(
       resolve()
     }
   })
-  const win = await app.firstWindow()
-  // bootstrap 在全部初始化完成后才挂载钩子,钩子出现即代表应用就绪
-  await win.waitForFunction(
-    () => typeof (window as unknown as Record<string, unknown>)['__actions'] !== 'undefined',
-    undefined,
-    { timeout: 30_000 }
-  )
-  return { app, win, dispose: () => killApp(app, closed) }
+  const dispose = () => killApp(app, closed)
+  try {
+    const win = await app.firstWindow()
+    // 原生对话框独立于窗口可见性。用例需要时自行模拟用户选择。
+    await app.evaluate(({ dialog }) => {
+      Object.assign(dialog, {
+        showMessageBox: async () => { throw new Error('后台测试需要模拟消息框响应') },
+        showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+        showSaveDialog: async () => ({ canceled: true }),
+        showErrorBox: (title: string, message: string) => { throw new Error(title + ' ' + message) }
+      })
+    })
+    // bootstrap 在全部初始化完成后才挂载钩子,钩子出现即代表应用就绪
+    await win.waitForFunction(
+      () => typeof (window as unknown as Record<string, unknown>)['__actions'] !== 'undefined',
+      undefined,
+      { timeout: 30_000 }
+    )
+    const hidden = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+      .every(window => !window.isVisible() && !window.isFocused() &&
+        (process.platform === 'linux' || !window.isFocusable())))
+    if (!hidden) throw new Error('测试窗口必须在后台运行')
+    return { app, win, dispose }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
 }
 
 /** 建一个带已知文件的工作区目录,返回目录路径 */

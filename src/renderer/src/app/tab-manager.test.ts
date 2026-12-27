@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import type { RendererApi } from '@shared/ipc'
+import { FILE_CONFLICT, type RendererApi } from '@shared/ipc'
+import type { FileTree } from '../sidebar/tree'
+import { createFileActions } from './file-actions'
+import { createAutoSave } from './auto-save'
 import { DocumentState } from '../state/document'
 import type { EditorHandle, EditorSearch, MarkdownChangeHandler } from '../editor/editor'
 
@@ -41,18 +44,21 @@ class FakeEditor implements EditorHandle {
   }
 }
 
-function setup(): {
-  tab: ReturnType<typeof createTabManager>
-  editor: FakeEditor
-  doc: DocumentState
-  save: ReturnType<typeof vi.fn>
-  resetSearch: ReturnType<typeof vi.fn>
-} {
+function setup() {
   const editor = new FakeEditor()
-  window.api = { watchFiles: () => {} } as unknown as RendererApi
+  const writeFile = vi.fn<RendererApi['writeFile']>().mockResolvedValue({ ok: true, value: null })
+  window.api = {
+    watchFiles: vi.fn(),
+    readFile: async (path: string) => ({
+      ok: true, value: { path, content: '原文\n', name: path.split('/').pop(), kind: 'markdown' }
+    }),
+    writeFile
+  } as unknown as RendererApi
   const doc = new DocumentState(editor, '未命名.md')
   const save = vi.fn(async () => true)
   const resetSearch = vi.fn()
+  const reportState = vi.fn()
+  const notify = vi.fn()
   document.body.innerHTML = '<div id="bar"></div><div id="pane"></div>'
   const tab = createTabManager({
     editor,
@@ -60,17 +66,148 @@ function setup(): {
     editorPane: document.querySelector<HTMLElement>('#pane')!,
     bar: document.querySelector<HTMLElement>('#bar')!,
     progress: { remember: () => {} },
-    notify: () => {},
+    notify,
+    reportState,
     save,
     resetSearch,
     afterActivate: () => {}
   })
-  return { tab, editor, doc, save, resetSearch }
+  doc.subscribe(tab.syncCurrent)
+  const files = createFileActions({
+    editor, doc, tabs: tab, notify, tree: { rootPath: null } as FileTree, setWorkspace: async () => {}
+  })
+  return { tab, editor, doc, save, resetSearch, files, reportState, writeFile, notify }
 }
 
 afterEach(() => {
   dialog.showCloseTabDialog.mockReset()
+  vi.useRealTimers()
   document.body.replaceChildren()
+})
+
+it('初始无标签以及关完标签后的编辑都能保留，并覆盖编辑器延迟通知的情况', async () => {
+  const { tab, editor } = setup()
+  expect(tab.tabs()).toHaveLength(0)
+  editor.setMarkdown('语法帮助里的修改')
+  expect(tab.tabs()[0].dirty).toBe(true)
+  dialog.showCloseTabDialog.mockResolvedValue('discard')
+  await tab.close(tab.activeId()!)
+  expect(tab.tabs()).toHaveLength(0)
+  editor.content = '尚未发出变更通知'
+  await tab.open('/乙.md', false)
+  expect(tab.tabs()).toHaveLength(2)
+  await tab.activate(tab.tabs()[0].id)
+  expect(editor.content).toBe('尚未发出变更通知')
+})
+
+it('后台未保存文档参与关窗检查，活动标签保持原样', async () => {
+  const { tab, editor, doc, save, reportState, files } = setup()
+  await tab.open('/甲.md', false)
+  editor.setMarkdown('本地\n')
+  await tab.open('/乙.md', false)
+  expect(doc.dirty).toBe(false)
+  expect(reportState).toHaveBeenLastCalledWith(['甲.md'])
+  save.mockImplementation(() => files.save())
+  expect(await tab.closeAllForWindow()).toBe(true)
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(reportState).toHaveBeenLastCalledWith([])
+  expect(doc.path).toBe('/乙.md')
+})
+
+it('文件树重命名和删除只更新对应目录，删除时保留有修改的标签', async () => {
+  const { tab, editor, doc } = setup()
+  await tab.open('/工作/甲.md', false)
+  editor.setMarkdown('甲的修改')
+  await tab.open('/工作/乙.md', false)
+  await tab.open('/工作副本/丙.md', false)
+  editor.setMarkdown('丙的修改')
+  tab.renamePath('/工作', '/归档')
+  expect(tab.tabs().map(t => t.path)).toEqual(['/归档/甲.md', '/归档/乙.md', '/工作副本/丙.md'])
+  expect(tab.deletePath('/归档')).toBe(1)
+  expect(tab.tabs().map(t => t.path)).toEqual([null, '/工作副本/丙.md'])
+  expect(doc.path).toBe('/工作副本/丙.md')
+  expect(editor.content).toBe('丙的修改')
+  await tab.activate(tab.tabs()[0].id)
+  expect(editor.content).toBe('甲的修改')
+  expect(doc.dirty).toBe(true)
+  expect(doc.path).toBeNull()
+})
+
+it('后台冲突会解除自动保存绑定，原路径仍可打开，草稿可另存', async () => {
+  const { tab, editor, doc, files, writeFile, notify } = setup()
+  await tab.open('/甲.md', false)
+  editor.setMarkdown('本地\n')
+  await tab.open('/乙.md', false)
+  await tab.reload('/甲.md')
+  const draft = tab.tabs()[0]
+  expect(draft).toMatchObject({ path: null, dirty: true, name: '甲（本地草稿）.md' })
+  expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('请另存'))
+  await files.autoSave(draft.id)
+  expect(writeFile).not.toHaveBeenCalled()
+  expect(doc.path).toBe('/乙.md')
+  await tab.open('/甲.md', false)
+  expect(editor.content).toBe('原文\n')
+  await tab.activate(draft.id)
+  expect(editor.content).toBe('本地\n')
+  window.api.chooseSavePath = async () => '/副本.md'
+  expect(await files.save()).toBe(true)
+  expect(doc.path).toBe('/副本.md')
+  expect(doc.dirty).toBe(false)
+  expect(writeFile).toHaveBeenCalledWith('/副本.md', '本地\n', undefined)
+})
+
+it('写盘时发现磁盘已变，保留内容为本地草稿', async () => {
+  const { tab, editor, doc, files, writeFile } = setup()
+  await tab.open('/甲.md', false)
+  editor.setMarkdown('我的版本')
+  writeFile.mockResolvedValueOnce({ ok: false, error: FILE_CONFLICT })
+  expect(await files.save()).toBe(false)
+  expect(doc.path).toBeNull()
+  expect(doc.dirty).toBe(true)
+  expect(editor.content).toBe('我的版本')
+})
+
+it('慢写期间新输入和切换标签不会被旧回执覆盖，下一次保存按顺序写入', async () => {
+  const { tab, editor, doc, files, writeFile } = setup()
+  await tab.open('/甲.md', false)
+  let finish!: () => void
+  writeFile.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ok: true, value: null })
+  }))
+  editor.setMarkdown('第一版\n')
+  const first = files.save()
+  editor.setMarkdown('第二版\n')
+  const second = files.save()
+  await tab.open('/乙.md', false)
+  expect(writeFile).toHaveBeenCalledTimes(1)
+  finish()
+  expect(await first).toBe(false)
+  expect(await second).toBe(true)
+  expect(writeFile.mock.calls).toEqual([['/甲.md', '第一版\n', '原文\n'], ['/甲.md', '第二版\n', '第一版\n']])
+  expect(doc.path).toBe('/乙.md')
+  expect(editor.content).toBe('原文\n')
+  await tab.activate(tab.tabs()[0].id)
+  expect(editor.content).toBe('第二版\n')
+  expect(doc.dirty).toBe(false)
+})
+
+it('自动保存计时按标签独立运行，关闭自动保存时取消全部计时', async () => {
+  vi.useFakeTimers()
+  const { tab, editor, files, writeFile } = setup()
+  const auto = createAutoSave(tab.activeId, files.autoSave, 2000)
+  auto.setEnabled(true)
+  await tab.open('/甲.md', false)
+  editor.setMarkdown('甲的编辑')
+  auto.schedule()
+  await vi.advanceTimersByTimeAsync(1000)
+  await tab.open('/乙.md', false)
+  editor.setMarkdown('乙的编辑')
+  auto.schedule()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(writeFile.mock.calls).toEqual([['/甲.md', '甲的编辑', '原文\n']])
+  auto.setEnabled(false)
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(writeFile).toHaveBeenCalledTimes(1)
 })
 
 it('aborts closing a dirty tab when the dialog is cancelled', async () => {

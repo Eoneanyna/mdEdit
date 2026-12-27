@@ -9,6 +9,7 @@ import { AiProfileStore, enforceLocalPrivacy } from '../ai/profile'
 import { restartRagProcess } from '../ai/rag-process'
 import { validateRequest } from '../ai/conversation'
 import { testAiConnection } from '../ai/connection'
+import { backgroundTest } from '../window'
 
 export function registerAiIpc(): void {
   const profile = new AiProfileStore(join(app.getPath('userData'), 'ai'))
@@ -71,7 +72,7 @@ export function registerAiIpc(): void {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) throw new Error('窗口已关闭')
     event.sender.send('app:open-file', filePath, source && source.type === 'local' && source.path === filePath ? source : undefined)
-    win.focus()
+    if (!backgroundTest) win.focus()
     return null
   }))
 }

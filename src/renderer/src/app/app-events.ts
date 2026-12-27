@@ -18,43 +18,29 @@ export interface AppEventsOptions {
   treeActions: FileTreeActions
   progress: { remember: () => void }
   notify: (message: string) => void
-  tabs?: TabManager
+  tabs: TabManager
 }
 
 export function wireAppEvents(options: AppEventsOptions): void {
-  const { editor, doc, files, treeActions, progress, notify } = options
+  const { editor, doc, files, tabs, progress, notify } = options
 
   // 关窗前主进程请求保存,必须回执,否则它会一直等到超时
   window.api.onSaveRequest(() => {
     progress.remember()
-    void (async () => {
-      // 关窗时逐个保存所有脏标签;任一取消则中止关闭
-      const saved = options.tabs ? await options.tabs.closeAllForWindow() : await files.save(false)
-      window.api.replySaveResult(saved)
-    })()
+    void tabs.closeAllForWindow().then(
+      saved => window.api.replySaveResult(saved),
+      () => window.api.replySaveResult(false)
+    )
   })
 
   // 当前文件被其他程序改动
   window.api.onExternalChange((filePath) => {
-    // 多标签:只处理对应标签;不在当前标签时不打断编辑
-    if (filePath !== doc.path) {
-      if (options.tabs) {
-        options.tabs.reload(filePath)
-        notify(`「${filePath.split(/[\\/]/).pop() ?? filePath}」已在外部修改,切到该标签可查看最新内容`)
-      }
-      return
+    if (filePath === doc.path && !doc.dirty) {
+      const message = `「${baseName(filePath)}」已被其他程序修改，是否重新载入？取消将保留当前内容为本地草稿。`
+      if (!window.confirm(message)) return tabs.keepLocalCopy(filePath)
     }
-    const name = baseName(filePath)
-    const message = doc.dirty
-      ? `「${name}」已被其他程序修改。\n\n重新载入会丢失你当前未保存的改动,确定重新载入吗?`
-      : `「${name}」已被其他程序修改,是否重新载入?`
-    if (!window.confirm(message)) {
-      notify('文件已在外部改动,当前内容未同步')
-      return
-    }
-    // 外部变更必须重新读盘;多标签下先重载对应标签再定位
-    if (options.tabs) void options.tabs.reload(filePath)
-    else void files.openPath(filePath, true)
+    // 有未保存修改时保留本地草稿，避免外部变更和自动保存相互覆盖。
+    void tabs.reload(filePath)
   })
 
   // 应用运行期间用户又双击了文件(也可能是 AI 来源跳转)

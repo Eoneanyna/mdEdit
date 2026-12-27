@@ -9,7 +9,8 @@ import {
   nodeViewCtx,
   remarkStringifyOptionsCtx
 } from '@milkdown/kit/core'
-import { remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
+import { imageBlockSchema } from '@milkdown/kit/component/image-block'
+import { imageSchema, remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
 import {
   deleteSelectedCellsCommand,
   remarkGFMPlugin,
@@ -113,7 +114,7 @@ export interface EditorHandle {
   /** 在指定文档位置插入图片;用于粘贴时选区已被浏览器处理掉的场景 */
   insertImageAt: (src: string, pos: number) => { ok: boolean; next: number }
   getSelection: () => { text: string; from: number; to: number }
-  revealSource: (source: AiSource) => CitationMatch
+  revealSource: (source: AiSource, lineContext?: string) => CitationMatch
   /** 查找替换 */
   search: EditorSearch
   /** 整篇替换内容,用于切换文件与大纲拖动 */
@@ -186,6 +187,7 @@ export async function createEditor(
       [Crepe.Feature.Latex]: false
     },
     featureConfigs: {
+      [Crepe.Feature.BlockEdit]: { blockHandle: { getOffset: () => 5 } },
       // 图片落盘由主进程完成;相对路径在显示前解析成 file:// 地址
       [Crepe.Feature.ImageBlock]: {
         proxyDomURL: (url: string) => proxyImageUrl(url),
@@ -229,9 +231,56 @@ export async function createEditor(
     }))
   })
 
-  // 新表默认无显式对齐（D4）:GFM schema 默认 "left" 会写成 :- ,
-  // 这里把单元格 alignment 的默认值改为 null,并仅在显式设置时输出 text-align。
   crepe.editor.config((ctx) => {
+    // remark 将缺省图片标题解析成 null。ProseMirror 的字符串校验会拒绝它，
+    // 使整张图片在载入时消失。保留校验，在解析边界补齐缺省值。
+    const inlineImage = ctx.get(imageSchema.key)
+    ctx.set(imageSchema.key, innerCtx => {
+      const base = inlineImage(innerCtx)
+      return {
+        ...base,
+        parseMarkdown: {
+          ...base.parseMarkdown,
+          runner: (state, node, type) => base.parseMarkdown.runner(state, {
+            ...node, title: node.title ?? '', alt: node.alt ?? ''
+          }, type)
+        }
+      }
+    })
+    const blockImage = ctx.get(imageBlockSchema.key)
+    ctx.set(imageBlockSchema.key, innerCtx => {
+      const base = blockImage(innerCtx)
+      return {
+        ...base,
+        attrs: { ...base.attrs, alt: { default: '', validate: 'string' } },
+        parseMarkdown: {
+          ...base.parseMarkdown,
+          runner: (state, node, type) => {
+            // Crepe 将数字替代文本用作图片缩放比例，普通替代文本需单独保留。
+            const alt = String(node.alt ?? '')
+            const ratio = Number(alt)
+            state.addNode(type, {
+              src: node.url, caption: node.title ?? '', alt,
+              ratio: Number.isFinite(ratio) && ratio > 0 ? ratio : 1
+            })
+          }
+        },
+        toMarkdown: {
+          ...base.toMarkdown,
+          runner: (state, node) => {
+            const { src, caption, alt, ratio } = node.attrs
+            const numeric = Number(alt)
+            const descriptive = alt && !(Number.isFinite(numeric) && numeric > 0)
+            const text = descriptive || (numeric || 1) === ratio ? alt : Number(ratio).toFixed(2)
+            state.openNode('paragraph')
+            state.addNode('image', undefined, undefined, { url: src, title: caption, alt: text })
+            state.closeNode()
+          }
+        }
+      }
+    })
+
+    // 新表默认无显式对齐（D4）。将 alignment 默认值改为 null，避免被写成 :- 。
     const originalCell = ctx.get(tableCellSchema.key)
     const originalHeader = ctx.get(tableHeaderSchema.key)
     const patchAttrs = (attrs: Record<string, { default?: unknown; getFromDOM?: (dom: HTMLElement) => unknown; setDOMAttr?: (value: unknown, attrs: Record<string, string>) => void }>) => ({
@@ -410,9 +459,9 @@ export async function createEditor(
           const { from, to } = currentView.state.selection
           return { from, to, text: currentView.state.doc.textBetween(from, to, '\n') }
         }),
-    revealSource: source => mode === 'text'
-      ? 'missing'
-      : withView(currentView => revealCitation(currentView, getMarkdown(), source)),
+    revealSource: (source, lineContext) => mode === 'text'
+      ? plainEditor.revealSource(source)
+      : withView(currentView => revealCitation(currentView, getMarkdown(), source, lineContext)),
 
     search: {
       setQuery: (query) => mode === 'text'
@@ -451,7 +500,7 @@ export async function createEditor(
 
     focus: () => {
       if (mode === 'text') plainEditor.focus()
-      else root.querySelector<HTMLElement>('.ProseMirror')?.focus()
+      else withView(currentView => currentView.focus())
     },
 
     getCursor: () => mode === 'text'
@@ -464,9 +513,20 @@ export async function createEditor(
         return
       }
       withView(currentView => {
-        const max = currentView.state.doc.content.size
-        const safe = Math.max(0, Math.min(pos, max))
-        const selection = TextSelection.near(currentView.state.doc.resolve(safe))
+        const { doc } = currentView.state
+        let safe = Math.max(0, Math.min(pos, doc.content.size))
+        // 新打开时跳过文首的表格和图片，避免误启用首列操作或用首次输入替换整张图片。
+        // 非零位置来自已有阅读进度，仍允许还原到单元格内。
+        if (safe === 0) {
+          for (let i = 0; i < doc.childCount; i++) {
+            const block = doc.child(i)
+            if (block.type.name !== 'table' && block.type.name !== 'image-block') break
+            safe += block.nodeSize
+          }
+        }
+        const position = doc.resolve(safe)
+        const selection = TextSelection.findFrom(position, 1, true) ?? TextSelection.findFrom(position, -1, true)
+        if (!selection) return
         currentView.dispatch(
           currentView.state.tr.setSelection(selection).setMeta(PROGRAMMATIC_SELECTION, true)
         )

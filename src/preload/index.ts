@@ -58,6 +58,9 @@ const api: RendererApi = {
   readDir: (dirPath: string): Promise<Result<FileEntry[]>> =>
     ipcRenderer.invoke('workspace:read-dir', dirPath),
 
+  searchWorkspace: (request) => ipcRenderer.invoke('workspace:search', request),
+  cancelWorkspaceSearch: () => ipcRenderer.send('workspace:cancel-search'),
+
   chooseFile: (): Promise<string | null> => ipcRenderer.invoke('file:choose'),
 
   chooseSavePath: (defaultName: string): Promise<string | null> =>
@@ -66,8 +69,8 @@ const api: RendererApi = {
   readFile: (filePath: string): Promise<Result<OpenedDocument>> =>
     ipcRenderer.invoke('file:read', filePath),
 
-  writeFile: (filePath: string, content: string): Promise<Result<null>> =>
-    ipcRenderer.invoke('file:write', filePath, content),
+  writeFile: (filePath: string, content: string, expectedContent?: string): Promise<Result<null>> =>
+    ipcRenderer.invoke('file:write', filePath, content, expectedContent),
 
   saveImage: (documentPath: string, data: Uint8Array, mime: string, stamp?: number) =>
     ipcRenderer.invoke('image:save', documentPath, data, mime, stamp),
@@ -129,8 +132,8 @@ const api: RendererApi = {
   setReadingProgress: (filePath: string, progress: ReadingProgress): Promise<void> =>
     ipcRenderer.invoke('app:set-reading-progress', filePath, progress),
 
-  setDocumentState: (fileName: string | null, dirty: boolean): void => {
-    ipcRenderer.send('window:document-state', fileName, dirty)
+  setDocumentState: (fileName: string | null, dirty: boolean, unsavedNames?: string[]): void => {
+    ipcRenderer.send('window:document-state', fileName, dirty, unsavedNames)
   },
 
   setTableMenuState: (state) => {

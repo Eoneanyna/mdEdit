@@ -6,6 +6,7 @@ import * as store from './store'
 import { appVersion } from './app-version'
 import { getUpdaterController } from './updater/runtime'
 import { isAutoUpdateSupported } from './updater/platform'
+import { backgroundTest } from './window'
 
 const isMac = process.platform === 'darwin'
 const APP_NAME = 'mdEdit'
@@ -19,12 +20,13 @@ const autoUpdateMenuVisible = isAutoUpdateSupported(autoUpdateMenuContext)
 // 作者与仓库地址取自 package.json,避免两处各写一份而失同步
 const REPO_URL = pkg.homepage
 
-/**
- * 向当前聚焦的窗口派发菜单动作,由渲染进程决定具体行为。
- * 文件类操作的实现留到 M3,此处只负责把信号送达。
- */
+// 后台测试的唯一窗口不获取系统焦点，原生菜单仍需把指令发给它。
+function menuTarget(): BrowserWindow | null {
+  return backgroundTest ? BrowserWindow.getAllWindows()[0] ?? null : BrowserWindow.getFocusedWindow()
+}
+
 function emit(channel: MenuChannel): void {
-  BrowserWindow.getFocusedWindow()?.webContents.send(channel)
+  menuTarget()?.webContents.send(channel)
 }
 
 /**
@@ -66,7 +68,7 @@ function recentSubmenu(): MenuItemConstructorOptions[] {
     label: basename(filePath),
     toolTip: filePath,
     click: () => {
-      BrowserWindow.getFocusedWindow()?.webContents.send('menu:open-recent', filePath)
+      menuTarget()?.webContents.send('menu:open-recent', filePath)
     }
   }))
 }
@@ -82,6 +84,7 @@ export function buildAppMenu(): void {
         { label: '新建', accelerator: 'CmdOrCtrl+N', click: () => emit('menu:file-new') },
         { label: '新建纯文本文件', click: () => emit('menu:file-new-text') },
         { label: '打开文件…', accelerator: 'CmdOrCtrl+O', click: () => emit('menu:file-open') },
+        { label: '快速打开…', accelerator: 'CmdOrCtrl+P', click: () => emit('menu:quick-open') },
         {
           label: '打开文件夹…',
           accelerator: 'CmdOrCtrl+Shift+O',
@@ -117,7 +120,7 @@ export function buildAppMenu(): void {
             store.setAutoSave(next)
             // 勾选状态存在菜单模板里,改完要重建才会更新
             buildAppMenu()
-            BrowserWindow.getFocusedWindow()?.webContents.send('app:autosave-changed', next)
+            menuTarget()?.webContents.send('app:autosave-changed', next)
           }
         },
         { type: 'separator' },
@@ -136,6 +139,7 @@ export function buildAppMenu(): void {
         { role: 'selectAll', label: '全选' },
         { type: 'separator' },
         { label: '查找', accelerator: 'CmdOrCtrl+F', click: () => emit('menu:find') },
+        { label: '搜索工作区', accelerator: 'CmdOrCtrl+Shift+F', click: () => emit('menu:workspace-search') },
         { type: 'separator' },
         {
           label: '表格',
@@ -168,6 +172,8 @@ export function buildAppMenu(): void {
       label: '视图',
       submenu: [
         { label: '大纲', accelerator: 'CmdOrCtrl+K', click: () => emit('menu:toggle-outline') },
+        { label: '切换侧栏', accelerator: 'CmdOrCtrl+J', click: () => emit('menu:toggle-sidebar') },
+        { label: '专注写作', accelerator: 'CmdOrCtrl+Shift+J', click: () => emit('menu:toggle-focus') },
         { type: 'separator' },
         { role: 'resetZoom', label: '实际大小' },
         { role: 'zoomIn', label: '放大' },

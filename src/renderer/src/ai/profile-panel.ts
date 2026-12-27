@@ -1,7 +1,7 @@
 import type { AiPrivacySettings, AiProfile } from '@shared/ipc'
 
 export function createProfilePanel(container: HTMLElement, onPrivacy: (settings: AiPrivacySettings) => void, clearHistory: () => void) {
-  container.innerHTML = `<details class="ai-profile-panel"><summary>个人偏好与隐私</summary>
+  container.innerHTML = `<details class="ai-profile-panel" name="ai-settings"><summary>偏好与隐私</summary>
     <label class="ai-check"><input id="ai-personalize" type="checkbox" />使用本机偏好（云端模型也会收到这些偏好）</label>
     <label class="ai-check"><input id="ai-auto-learn" type="checkbox" />自动记住明确的语言、长度、列表等表达偏好</label>
     <label class="ai-check"><input id="ai-persist-history" type="checkbox" />保存会话到本机（关闭不删除已有记录）</label>

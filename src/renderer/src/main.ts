@@ -12,6 +12,8 @@ import { DocumentState } from './state/document'
 import { createAiPanelWiring } from './app/ai-panel-wiring'
 import { createAutoSave } from './app/auto-save'
 import { APP_SHELL_HTML, el, requireRoot } from './app/dom'
+import { initAppearance } from './app/appearance'
+import { createWorkbench } from './app/workbench'
 import { createFileActions } from './app/file-actions'
 import { createFileTreeActions } from './app/file-tree-actions'
 import { bindImagePaste } from './app/image-drop'
@@ -24,13 +26,13 @@ import { isInTable } from '@milkdown/kit/prose/tables'
 import { isTableGridPickerOpen, openTableGridPicker } from './ui/table-grid-picker'
 import { restoreStartup, wireAppEvents } from './app/app-events'
 import { mountTestHooks } from './app/test-hooks'
-import { baseName } from './utils/path'
 import './styles/main.css'
 
 /** 停止输入多久后触发自动保存 */
 const AUTO_SAVE_DELAY = 2000
 
 requireRoot().innerHTML = APP_SHELL_HTML
+initAppearance()
 
 async function bootstrap(): Promise<void> {
   let activeDocument: DocumentState | null = null
@@ -84,26 +86,13 @@ async function bootstrap(): Promise<void> {
   })
   const outlineDocEl = el('#outline-doc')
 
-  type SidebarTab = 'files' | 'outline'
-  let activeTab: SidebarTab = 'files'
-  const setTab = (tab: SidebarTab): void => {
-    activeTab = tab
-    for (const button of document.querySelectorAll<HTMLElement>('.sidebar__tab')) {
-      button.classList.toggle('is-active', button.dataset.tab === tab)
-    }
-    for (const panel of document.querySelectorAll<HTMLElement>('.sidebar__panel')) {
-      panel.classList.toggle('is-hidden', panel.dataset.panel !== tab)
-    }
-    // 面板隐藏时元素无尺寸,切回来必须重算
-    if (tab === 'outline') outline.refresh()
-  }
-  for (const button of document.querySelectorAll<HTMLElement>('.sidebar__tab')) {
-    button.addEventListener('click', () => setTab(button.dataset.tab as SidebarTab))
-  }
-
   const progress = createReadingProgress(editor, doc, editorPane)
 
   const tree = new FileTree(el('#tree'), {
+    onRootChange: () => {
+      el('#folder-header').hidden = false
+      el('#folder-start').hidden = true
+    },
     onOpenEditable: (entry) => void bind.files.openPath(entry.path),
     onOpenExternal: (entry, anchor) => void showOpenWithMenu(entry, anchor, notify),
     onContextMenu: (entry, point) => bind.treeActions.showContextMenu(entry, point),
@@ -122,6 +111,8 @@ async function bootstrap(): Promise<void> {
     progress,
     notify,
     save: () => bind.files.save(false),
+    scheduleAutoSave: () => bind.autoSave.schedule(),
+    reportState: names => window.api.setDocumentState(doc.name, doc.dirty, names),
     resetSearch: () => resetSearch(),
     afterActivate: () => {
       renderCount()
@@ -133,39 +124,24 @@ async function bootstrap(): Promise<void> {
     editor,
     doc,
     tree,
-    editorPane,
-    progress,
+    tabs,
     notify,
-    renderCount,
-    scheduleOutlineRefresh,
-    scheduleAutoSave: () => bind.autoSave.schedule(),
-    setWorkspace: (dir) => bind.treeActions.setWorkspace(dir),
-    openInTab: (filePath, restoreReading) => tabs.open(filePath, restoreReading),
-    afterSave: () => tabs.syncCurrent(),
-    afterOpen: () => window.api.watchFiles(tabs.tabs().map(tab => tab.path).filter((path): path is string => path !== null))
+    setWorkspace: (dir) => bind.treeActions.setWorkspace(dir)
   })
 
   const treeActions = createFileTreeActions({
     tree,
     notify,
     openPath: files.openPath,
-    onDocumentDeleted: () => {
-      if (!doc.path) return
-      progress.remember()
-      doc.reset()
-      renderCount()
-      window.api.watchFiles(tabs.tabs().map(tab => tab.path).filter((path): path is string => path !== null))
-    },
-    onDocumentRenamed: (newPath) => {
-      if (!doc.path) return
-      doc.renamed(newPath, baseName(newPath))
-      tabs.syncCurrent()
-      window.api.watchFiles(tabs.tabs().map(tab => tab.path).filter((path): path is string => path !== null))
-    },
-    onWorkspaceChanged: (dir) => bind.ai.panel.workspaceChanged(dir)
+    onDocumentDeleted: tabs.deletePath,
+    onDocumentRenamed: tabs.renamePath,
+    onWorkspaceChanged: (dir) => {
+      bind.ai.panel.workspaceChanged(dir)
+      workbench.workspaceChanged()
+    }
   })
 
-  const autoSave = createAutoSave(doc, () => bind.files.save(false), AUTO_SAVE_DELAY)
+  const autoSave = createAutoSave(tabs.activeId, files.autoSave, AUTO_SAVE_DELAY)
   autoSave.setEnabled(await window.api.getAutoSave())
 
   bind.files = files
@@ -174,7 +150,6 @@ async function bootstrap(): Promise<void> {
 
   // 文档状态驱动标题栏、状态栏与大纲标题
   doc.subscribe((snapshot) => {
-    window.api.setDocumentState(snapshot.name, snapshot.dirty)
     syncTableMenuState()
     status.updateDocument(snapshot, doc.kind === 'text')
     outlineDocEl.textContent = snapshot.name
@@ -268,19 +243,27 @@ async function bootstrap(): Promise<void> {
     notify(kind === 'text' ? '已新建纯文本文档' : '已新建文档')
   }
 
+  const workbench = createWorkbench({
+    doc, editor, ai, files, notify,
+    newDocument: () => newDocument('markdown'),
+    getWorkspace: () => tree.rootPath,
+    refreshOutline: () => outline.refresh(),
+    openFolder: treeActions.openFolder,
+    openFind: searchBar.open
+  })
   wireMenu({
     newDocument,
-    openFileDialog: () => void (async () => {
-      if (!files.confirmDiscard()) return
-      const filePath = await window.api.chooseFile()
-      if (filePath) await files.openPath(filePath)
-    })(),
+    openFileDialog: workbench.openFileDialog,
+    quickOpen: workbench.quickOpen,
+    searchWorkspace: workbench.searchWorkspace,
+    toggleSidebar: workbench.toggleSidebar,
+    toggleFocus: workbench.toggleFocus,
     openFolder: () => void treeActions.openFolder(),
     save: () => void files.save(false),
     saveAs: () => void files.save(true),
     exportAs: (target) => void files.exportAs(target),
-    toggleOutline: () => setTab(activeTab === 'outline' ? 'files' : 'outline'),
-    toggleAi: () => ai.toggle(),
+    toggleOutline: workbench.toggleOutline,
+    toggleAi: workbench.toggleAi,
     openFind: () => searchBar.open(),
     checkUpdates: () => checkForUpdates(),
     setAutoCheckUpdate: (enabled) => void window.api.setAutoCheckUpdate(enabled),
@@ -340,7 +323,6 @@ async function bootstrap(): Promise<void> {
     void (event.shiftKey ? tabs.previous() : tabs.next())
   })
 
-  el('#btn-open-folder').addEventListener('click', () => void treeActions.openFolder())
   await treeActions.mountFilter()
   wireAppEvents({ editor, doc, files, treeActions, progress, notify, tabs })
   await restoreStartup(files, treeActions)
@@ -354,7 +336,7 @@ async function bootstrap(): Promise<void> {
     autoSave,
     files,
     treeActions,
-    setTab,
+    setTab: workbench.setTab,
     checkForUpdates,
     tabs
   })

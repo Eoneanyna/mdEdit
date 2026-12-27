@@ -14,6 +14,8 @@ export interface DocumentInternalState {
   kind: EditableKind
   rawContent: string
   baseline: string
+  /** 文件被删除或外部改动后保留的本地副本，另存之前不能视作已保存。 */
+  detached?: boolean
 }
 
 export type DocumentListener = (snapshot: DocumentSnapshot) => void
@@ -35,6 +37,7 @@ export class DocumentState {
   #kind: EditableKind = 'markdown'
   #rawContent: string
   #baseline: string
+  #detached = false
   #dirty = false
   #listeners: DocumentListener[] = []
 
@@ -74,7 +77,7 @@ export class DocumentState {
 
   get dirty(): boolean {
     // 编辑器变更通知可能延迟；发送上下文、切换文件等操作必须读取即时状态。
-    return this.editor.getMarkdown() !== this.#baseline
+    return this.#detached || this.editor.getMarkdown() !== this.#baseline
   }
 
   /** 保存时使用的内容：没有实际编辑时原样回写磁盘字节，避免序列化改写 */
@@ -94,7 +97,8 @@ export class DocumentState {
       name: this.#name,
       kind: this.#kind,
       rawContent: this.#rawContent,
-      baseline: this.#baseline
+      baseline: this.#baseline,
+      detached: this.#detached
     }
   }
 
@@ -108,7 +112,8 @@ export class DocumentState {
     this.#kind = state.kind
     this.#rawContent = state.rawContent
     this.#baseline = state.baseline
-    this.#dirty = this.editor.getMarkdown() !== this.#baseline
+    this.#detached = !!state.detached
+    this.#dirty = this.dirty
     this.#emit()
   }
 
@@ -121,6 +126,7 @@ export class DocumentState {
     this.#path = doc.path
     this.#name = doc.name
     this.#rawContent = doc.content
+    this.#detached = false
     this.#baseline = this.editor.getMarkdown()
     this.#dirty = false
     this.#emit()
@@ -134,6 +140,7 @@ export class DocumentState {
     this.#path = null
     this.#name = kind === 'text' ? UNTITLED_TEXT : UNTITLED
     this.#rawContent = template
+    this.#detached = false
     this.#baseline = this.editor.getMarkdown()
     this.#dirty = false
     this.#emit()
@@ -163,25 +170,28 @@ export class DocumentState {
     path: string,
     name: string,
     content: string,
-    kind: EditableKind = this.#kind
+    kind: EditableKind = this.#kind,
+    savedMarkdown = this.editor.getMarkdown()
   ): void {
-    const nextKind: EditableKind = kind === 'text' ? 'text' : 'markdown'
-    const modeChanged = nextKind !== this.#kind
-    this.#kind = nextKind
+    // 磁盘上是发起保存时的版本，等待写入期间新增的文字仍需保存。
+    const changed = this.editor.getMarkdown() !== savedMarkdown
     this.#path = path
     this.#name = name
-    if (modeChanged) {
-      this.editor.setMode(nextKind)
+    if (!changed && kind !== this.#kind) {
+      this.#kind = kind
+      this.editor.setMode(kind)
       this.editor.setMarkdown(content)
+      savedMarkdown = this.editor.getMarkdown()
     }
     this.#rawContent = content
-    this.#baseline = this.editor.getMarkdown()
-    this.#dirty = false
+    this.#baseline = savedMarkdown
+    this.#detached = false
+    this.#dirty = changed
     this.#emit()
   }
 
   #recompute(): void {
-    const dirty = this.editor.getMarkdown() !== this.#baseline
+    const dirty = this.dirty
     if (dirty === this.#dirty) return
     this.#dirty = dirty
     this.#emit()

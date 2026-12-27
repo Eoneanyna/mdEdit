@@ -168,6 +168,19 @@ describe('DocumentState', () => {
     expect(doc.dirty).toBe(true)
   })
 
+  it('保存回执只确认发起写入时的版本，期间新增的内容仍未保存', () => {
+    const editor = new FakeEditor()
+    const doc = new DocumentState(editor)
+    doc.open(openDoc('原文'))
+    editor.setMarkdown('第一版')
+    const saved = editor.getMarkdown()
+    editor.setMarkdown('尚未落盘的第二版')
+    doc.markSaved(doc.path!, doc.name, saved, 'markdown', saved)
+    expect(doc.rawContent).toBe('第一版')
+    expect(doc.dirty).toBe(true)
+    expect(doc.contentForSave()).toBe('尚未落盘的第二版')
+  })
+
   it('reset 回到空白未命名文档', () => {
     const editor = new FakeEditor('任意')
     const doc = new DocumentState(editor)
