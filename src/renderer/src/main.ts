@@ -183,18 +183,22 @@ async function bootstrap(): Promise<void> {
     tabs.syncCurrent()
   })
 
+  function canAlignTable(): boolean {
+    const view = editor.getView?.()
+    return !!view && document.hasFocus() && view.hasFocus() && isInTable(view.state)
+  }
+
   /** 原生「编辑 → 表格」菜单的可用状态：.txt 纯文本时全部置灰，对齐项仅在表格内可用 */
   function syncTableMenuState(): void {
     const markdown = doc.kind !== 'text' && editor.getMode() === 'markdown'
-    let inTable = false
-    if (markdown) {
-      const view = editor.getView?.() ?? null
-      inTable = view ? isInTable(view.state) : false
-    }
-    window.api.setTableMenuState({ markdown, inTable })
+    window.api.setTableMenuState({ markdown, inTable: markdown && canAlignTable() })
   }
 
-  editor.onTableMenuStateChange(() => syncTableMenuState())
+  editor.onTableMenuStateChange(syncTableMenuState)
+  editorPane.addEventListener('focusin', syncTableMenuState)
+  editorPane.addEventListener('focusout', syncTableMenuState)
+  window.addEventListener('focus', syncTableMenuState)
+  window.addEventListener('blur', syncTableMenuState)
 
   renderCount()
   editor.onChange(renderCount)
@@ -318,8 +322,7 @@ async function bootstrap(): Promise<void> {
         notify('纯文本模式不支持表格')
         return
       }
-      const changed = editor.alignTable(alignment)
-      if (!changed) {
+      if (!canAlignTable() || !editor.alignTable(alignment)) {
         syncTableMenuState()
         return
       }

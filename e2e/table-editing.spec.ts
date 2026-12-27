@@ -376,7 +376,8 @@ test('F1 Crepe 工具栏删除与对齐按钮与右键共用共享规则', async
 
 test('F2 原生「编辑 → 表格」仅含四项且无新增顶级菜单；对齐写入整列 GFM', async () => {
   const { app, win } = harness!
-  await openContent(win, 'table.md', THREE_BY_FOUR)
+  await openContent(win, 'table.md', `${THREE_BY_FOUR}\n正文\n`)
+  await clickParagraph(win)
 
   const info = await tableMenuInfo(app)
   // macOS 上模板首项是 role: 'appMenu'（标签为应用名 Electron/mdEdit），不是应用自定义菜单；
@@ -413,6 +414,38 @@ test('F2 原生「编辑 → 表格」仅含四项且无新增顶级菜单；对
   await win.evaluate(() => (window as unknown as PageHooks).__actions.save(false))
   const saved = readFileSync(file, 'utf-8')
   expect(saved.split('\n')[1]).toMatch(/\|\s*:-+\s*\|\s*:-+:\s*\|\s*-+\s*\|/)
+})
+
+test('F2 搜索框获焦时禁用对齐，旧菜单命令不改纯表文档，回到表格后恢复', async () => {
+  const { app, win } = harness!
+  await openContent(win, 'table.md', THREE_BY_FOUR)
+  const menuStates = async () => (await tableMenuInfo(app)).enabled.map(item => item.enabled)
+  await expect.poll(menuStates).toEqual([true, true, true, true])
+  await win.evaluate(() => (window as unknown as PageHooks).__search.open())
+  const query = win.locator('.search-bar [data-role="query"]')
+  await expect(query).toBeFocused()
+  await expect.poll(menuStates).toEqual([true, false, false, false])
+
+  const receipt = await win.evaluateHandle(() => {
+    const status = { received: false }
+    const unsubscribe = window.api.onMenu('menu:table-align-center', () => {
+      status.received = true
+      unsubscribe()
+    })
+    return status
+  })
+  await clickMenuChannel(app, 'menu:table-align-center')
+  await expect.poll(() => receipt.evaluate(status => status.received)).toBe(true)
+  expect(await markdown(win)).toBe(THREE_BY_FOUR)
+  expect(await win.evaluate(() => (window as unknown as PageHooks).__doc.dirty)).toBe(false)
+  await expect(query).toBeFocused()
+  await expect.poll(menuStates).toEqual([true, false, false, false])
+
+  await win.evaluate(() => (window as unknown as PageHooks).__search.close())
+  await clickCell(win, 1, 1)
+  await expect.poll(menuStates).toEqual([true, true, true, true])
+  await clickTableMenuItem(app, '居中对齐')
+  await expect.poll(() => markdown(win)).toContain('| - | :-: | - |')
 })
 
 test('F2 多列选区对齐逐列生效；未在表格内不执行；多标签只改当前标签', async () => {
