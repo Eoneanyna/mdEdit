@@ -417,7 +417,10 @@ test('F2 原生「编辑 → 表格」仅含四项且无新增顶级菜单；对
 
 test('F2 多列选区对齐逐列生效；未在表格内不执行；多标签只改当前标签', async () => {
   const { app, win } = harness!
-  const aFile = await openContent(win, 'A.md', THREE_BY_FOUR)
+  // 窄窗下编辑器左边缘和侧栏拖动条相邻，必须点击表格外真实可编辑的段落。
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 680))
+  const original = '表格说明\n\n' + THREE_BY_FOUR
+  await openContent(win, 'A.md', original)
   const bFile = join(makeWorkspace({ 'B.md': THREE_BY_FOUR }), 'B.md')
   await win.evaluate((p: string) => (window as unknown as PageHooks).__actions.openPath(p), bFile)
   await expect.poll(() => win.evaluate(() => (window as unknown as PageHooks).__doc.name)).toBe('B.md')
@@ -432,16 +435,16 @@ test('F2 多列选区对齐逐列生效；未在表格内不执行；多标签�
   const tabA = tabs.find((tab) => tab.name === 'A.md')!
   await win.evaluate((id: string) => (window as unknown as PageHooks).__actions.tabs.activate(id), tabA.id)
   await expect.poll(() => win.evaluate(() => (window as unknown as PageHooks).__doc.name)).toBe('A.md')
-  expect(await markdown(win)).toBe(THREE_BY_FOUR)
+  expect(await markdown(win)).toBe(original)
   expect(await win.evaluate(() => (window as unknown as PageHooks).__doc.dirty)).toBe(false)
 
   // 光标移出表格：对齐项禁用且菜单 IPC 不修改文档
-  await win.locator('.ProseMirror').click({ position: { x: 2, y: 2 } })
-  const before = await markdown(win)
+  await clickCell(win, 1, 0)
+  await expect.poll(async () => (await tableMenuInfo(app)).enabled.find((i) => i.label === '居中对齐')?.enabled).toBe(true)
+  await clickParagraph(win)
   await expect.poll(async () => (await tableMenuInfo(app)).enabled.find((i) => i.label === '居中对齐')?.enabled).toBe(false)
   await clickMenuChannel(app, 'menu:table-align-center')
-  expect(await markdown(win)).toBe(before)
-  void aFile
+  expect(await markdown(win)).toBe(original)
 })
 
 test('F2 .txt 纯文本下四项菜单置灰，强制 IPC 提示且不改写文本', async () => {
@@ -551,6 +554,7 @@ test('F3 网格选 3 列 × 4 行插入后一次 Ctrl+Z 移除整表，光标在
 
 test('F3 默认 3×3 与自定义 5×2；非法输入阻止提交并显示错误', async () => {
   const { app, win } = harness!
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 680))
   await openContent(win, 'table.md', '段落\n')
 
   await clickParagraph(win)
@@ -560,7 +564,7 @@ test('F3 默认 3×3 与自定义 5×2；非法输入阻止提交并显示错误
   expect(await win.locator('.ProseMirror th').count()).toBe(3)
   expect(await win.locator('.ProseMirror td').count()).toBe(6)
 
-  await win.locator('.ProseMirror').click({ position: { x: 2, y: 2 } })
+  await clickParagraph(win)
   await clickTableMenuItem(app, '插入表格…')
   const cols = win.locator('[data-role="cols"]')
   const rows = win.locator('[data-role="rows"]')
@@ -589,17 +593,17 @@ test('F3 默认 3×3 与自定义 5×2；非法输入阻止提交并显示错误
   await expect(confirm).toBeEnabled()
   await rows.press('Enter')
   await expect(contentTables(win)).toHaveCount(2)
-  // 两张表尺寸集合：默认 3×3（3 th + 6 td）与新表 5×2（5 th + 5 td）；落点取决于点击后的光标位置
+  // 光标已回到原段落，第二次插入的新表应位于原表之前。
   const dims = await contentTables(win).evaluateAll((tables) =>
     tables.map((table) => ({
       headers: table.querySelectorAll('th').length,
       cells: table.querySelectorAll('td').length
     }))
   )
-  expect(dims).toEqual(expect.arrayContaining([
-    { headers: 3, cells: 6 },
-    { headers: 5, cells: 5 }
-  ]))
+  expect(dims).toEqual([
+    { headers: 5, cells: 5 },
+    { headers: 3, cells: 6 }
+  ])
   const out = await markdown(win)
   expect(out).toContain('|   |   |   |   |   |\n| - | - | - | - | - |\n|   |   |   |   |   |\n')
 })
