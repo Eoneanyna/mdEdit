@@ -11,6 +11,7 @@ export interface MenuHandlers {
   openFolder: () => void
   save: () => void
   saveAs: () => void
+  history: () => void
   exportAs: (target: 'text' | 'markdown') => void
   toggleOutline: () => void
   toggleSidebar: () => void
@@ -37,6 +38,7 @@ export function wireMenu(handlers: MenuHandlers): void {
     'menu:folder-open': () => handlers.openFolder(),
     'menu:file-save': () => handlers.save(),
     'menu:file-save-as': () => handlers.saveAs(),
+    'menu:history': handlers.history,
     'menu:export-text': () => handlers.exportAs('text'),
     'menu:export-markdown': () => handlers.exportAs('markdown'),
     'menu:toggle-outline': () => handlers.toggleOutline(),

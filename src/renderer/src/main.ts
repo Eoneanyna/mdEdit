@@ -14,6 +14,8 @@ import { createAutoSave } from './app/auto-save'
 import { APP_SHELL_HTML, el, requireRoot } from './app/dom'
 import { initAppearance } from './app/appearance'
 import { createWorkbench } from './app/workbench'
+import { createDraftTracker } from './history/drafts'
+import { createHistoryPanel } from './history/panel'
 import { createFileActions } from './app/file-actions'
 import { createFileTreeActions } from './app/file-tree-actions'
 import { bindImagePaste } from './app/image-drop'
@@ -103,6 +105,7 @@ async function bootstrap(): Promise<void> {
   let resetSearch = (): void => {}
 
   /** 多标签先于文件动作创建,打开路径时由它接管 */
+  let drafts: ReturnType<typeof createDraftTracker> | undefined
   const tabs = createTabManager({
     editor,
     doc,
@@ -112,7 +115,10 @@ async function bootstrap(): Promise<void> {
     notify,
     save: () => bind.files.save(false),
     scheduleAutoSave: () => bind.autoSave.schedule(),
-    reportState: names => window.api.setDocumentState(doc.name, doc.dirty, names),
+    reportState: names => {
+      window.api.setDocumentState(doc.name, doc.dirty, names)
+      drafts?.sync()
+    },
     resetSearch: () => resetSearch(),
     afterActivate: () => {
       renderCount()
@@ -120,13 +126,23 @@ async function bootstrap(): Promise<void> {
     }
   })
 
+  drafts = createDraftTracker(tabs, () => tree.rootPath, notify)
   const files = createFileActions({
     editor,
     doc,
     tree,
     tabs,
     notify,
+    historyScope: drafts.scopeFor,
     setWorkspace: (dir) => bind.treeActions.setWorkspace(dir)
+  })
+
+  const history = createHistoryPanel({
+    tracker: drafts, getRoot: () => tree.rootPath, getFile: () => doc.path, notify,
+    openCopy: async path => {
+      await files.openPath(path)
+      if (tree.rootPath) await tree.refresh()
+    }
   })
 
   const treeActions = createFileTreeActions({
@@ -136,6 +152,7 @@ async function bootstrap(): Promise<void> {
     onDocumentDeleted: tabs.deletePath,
     onDocumentRenamed: tabs.renamePath,
     onWorkspaceChanged: (dir) => {
+      drafts?.sync()
       bind.ai.panel.workspaceChanged(dir)
       workbench.workspaceChanged()
     }
@@ -173,6 +190,7 @@ async function bootstrap(): Promise<void> {
 
   renderCount()
   editor.onChange(renderCount)
+  editor.onChange(drafts.changed)
   editor.onChange(scheduleOutlineRefresh)
   editor.onChange(bind.autoSave.schedule)
   bindImagePaste({
@@ -261,6 +279,7 @@ async function bootstrap(): Promise<void> {
     openFolder: () => void treeActions.openFolder(),
     save: () => void files.save(false),
     saveAs: () => void files.save(true),
+    history: () => void history.open(),
     exportAs: (target) => void files.exportAs(target),
     toggleOutline: workbench.toggleOutline,
     toggleAi: workbench.toggleAi,
@@ -326,6 +345,7 @@ async function bootstrap(): Promise<void> {
   await treeActions.mountFilter()
   wireAppEvents({ editor, doc, files, treeActions, progress, notify, tabs })
   await restoreStartup(files, treeActions)
+  await history.updateNotice()
 
   mountTestHooks({
     editor,

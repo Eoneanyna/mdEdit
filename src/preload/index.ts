@@ -39,6 +39,17 @@ function subscribe<A extends unknown[]>(
 }
 
 const api: RendererApi = {
+  history: {
+    overview: () => ipcRenderer.invoke('history:overview'),
+    list: scope => ipcRenderer.invoke('history:list', scope),
+    preview: id => ipcRenderer.invoke('history:preview', id),
+    restore: id => ipcRenderer.invoke('history:restore', id),
+    checkpoint: (tab, draft) => ipcRenderer.invoke('history:checkpoint', tab, draft),
+    configure: (scope, policy) => ipcRenderer.invoke('history:configure', scope, policy),
+    clear: scope => ipcRenderer.invoke('history:clear', scope),
+    remove: id => ipcRenderer.invoke('history:remove', id),
+    onWarning: handler => subscribe('history:warning', handler)
+  },
   platform: process.platform as Platform,
 
   // 主进程通过 additionalArguments 透传,未开启时渲染层不会挂载任何内部对?
@@ -69,8 +80,8 @@ const api: RendererApi = {
   readFile: (filePath: string): Promise<Result<OpenedDocument>> =>
     ipcRenderer.invoke('file:read', filePath),
 
-  writeFile: (filePath: string, content: string, expectedContent?: string): Promise<Result<null>> =>
-    ipcRenderer.invoke('file:write', filePath, content, expectedContent),
+  writeFile: (filePath, content, expectedContent, scope) =>
+    ipcRenderer.invoke('file:write', filePath, content, expectedContent, scope),
 
   saveImage: (documentPath: string, data: Uint8Array, mime: string, stamp?: number) =>
     ipcRenderer.invoke('image:save', documentPath, data, mime, stamp),

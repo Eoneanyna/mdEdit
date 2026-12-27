@@ -98,6 +98,7 @@ export function buildAppMenu(): void {
           accelerator: 'CmdOrCtrl+Shift+S',
           click: () => emit('menu:file-save-as')
         },
+        { label: '草稿与版本历史…', accelerator: 'CmdOrCtrl+Shift+H', click: () => emit('menu:history') },
         {
           label: '导出',
           submenu: [

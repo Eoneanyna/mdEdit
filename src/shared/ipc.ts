@@ -1,5 +1,6 @@
 import type { AutoUpdateSnapshot, UpdateCheckResult, UpdaterChoice, UpdaterEvent } from './update'
 import type { UpdaterPreferencesSnapshot } from './update'
+import type { HistoryApi, HistoryScope } from './history'
 
 export type {
   AutoUpdateSnapshot,
@@ -25,6 +26,7 @@ export type MenuChannel =
   | 'menu:folder-open'
   | 'menu:file-save'
   | 'menu:file-save-as'
+  | 'menu:history'
   | 'menu:export-text'
   | 'menu:export-markdown'
   | 'menu:file-new-text'
@@ -187,6 +189,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
 export const TEST_HOOKS_FLAG = '--enable-test-hooks'
 
 export interface RendererApi {
+  history: HistoryApi
   platform: Platform
   versions: RuntimeVersions
 
@@ -222,7 +225,7 @@ export interface RendererApi {
   /** 用系统默认程序打开文档内的图片 */
   openImage: (documentPath: string, relativePath: string) => Promise<Result<null>>
   /** 写入文本内容 */
-  writeFile: (filePath: string, content: string, expectedContent?: string) => Promise<Result<null>>
+  writeFile: (filePath: string, content: string, expectedContent?: string, scope?: HistoryScope) => Promise<Result<null>>
 
   /** 在目录下新建文件,返回新文件路径 */
   createFile: (dirPath: string, name: string) => Promise<Result<string>>

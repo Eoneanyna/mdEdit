@@ -18,6 +18,7 @@ export interface FileActionsOptions {
   tree: FileTree
   tabs: TabManager
   notify: (message: string) => void
+  historyScope?: (id: string, path: string) => string | null
   /** 工作区切换;用于「打开的文件不在当前工作区」时重建树 */
   setWorkspace: (dirPath: string) => Promise<void>
 }
@@ -84,7 +85,10 @@ export function createFileActions(options: FileActionsOptions): FileActions {
         return false
       }
     }
-    const result = await window.api.writeFile(target, content, target === state.path ? state.rawContent : undefined)
+    const expected = target === state.path ? state.rawContent : undefined
+    const scope = options.historyScope?.(id, target)
+    const result = scope === undefined ? await window.api.writeFile(target, content, expected)
+      : await window.api.writeFile(target, content, expected, scope)
     if (!result.ok) {
       if (result.error === FILE_CONFLICT) tabs.keepLocalCopy(target)
       else notify(`保存失败:${result.error}`)

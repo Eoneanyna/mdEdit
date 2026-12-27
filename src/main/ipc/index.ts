@@ -5,6 +5,7 @@ import { setTableMenuState } from '../menu'
 import { guard } from './guard'
 import { registerExternalIpc } from './external'
 import { registerFileIpc } from './files'
+import { registerHistoryIpc } from './history'
 import { registerFsOpsIpc } from './fs-ops'
 import { registerImageIpc } from './images'
 import { watchFiles } from './watcher'
@@ -99,6 +100,7 @@ function registerWindowIpc(): void {
 
 export function registerIpc(): void {
   registerFileIpc()
+  registerHistoryIpc()
   registerWorkspaceIpc()
   registerExternalIpc()
   registerFsOpsIpc()

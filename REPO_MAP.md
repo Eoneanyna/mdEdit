@@ -24,6 +24,7 @@
 - `app-version.ts`：打包后读 `app.getVersion()`，开发态回退 `package.json`。
 - `ipc/`：按领域注册 IPC；`ipc/guard.ts` 把异常收敛为 `Result`；`ipc/close-guard.ts` 处理未保存关闭确认。
 - `workspace-search.ts` 与 `ipc/workspace.ts` 负责当前工作区文件名和正文搜索，限制遍历与读取量，支持取消。此路径独立于 AI 与 Python 检索服务。
+- `local-history.ts` 用内置 `node:sqlite` 保存草稿与保存前版本，数据库为 `userData/writing-history.sqlite`。`ipc/history.ts` 按渲染会话清理正常关闭的草稿，异常退出留待恢复。恢复副本必须独占创建。
 - `ipc/index.ts`：窗口/IOS 基础 IPC 与 `update:check`、`app:get-version` 等注册入口。
 - `ai/`：模型提供方、本地/联网检索、会话上下文、个人偏好与 RAG 子进程管理。
 - `pending-file.ts`：双击文件/命令行文件参数暂存与解析。
@@ -36,7 +37,7 @@
 - `app/menu-wiring.ts`：`MenuChannel` → 应用动作映射。
 - `app/tab-manager.ts`：多标签状态、切换快照、脏标签关闭/保存保护 `closeAllForWindow`。
 - `app/file-actions.ts` 处理打开、另存与导出。手动及自动保存按标签串行，通过 `saveSnapshot` 和 `commitSave` 关联内容与写盘回执，同路径写入由主进程检查磁盘原文。
-- `app/auto-save.ts` 按标签计时。发生外部冲突时 `tab-manager.keepLocalCopy` 解除路径关联，保留内存草稿。
+- `app/auto-save.ts` 按标签计时。外部冲突时 `tab-manager.keepLocalCopy` 解除路径关联。`history/drafts.ts` 追踪原路径与本机副本，`history/panel.ts` 提供差异预览、另存和设置，测试见 `e2e/local-history.spec.ts`。
 - `app/app-events.ts`：关窗保存请求、外部改动、二次打开文件与启动恢复。
 - `app/status-bar.ts`：`notify` 轻提示、字数统计与文档状态展示。
 - `app/test-hooks.ts`：`--enable-test-hooks` 时挂载 `window.__actions` 等 E2E 钩子。

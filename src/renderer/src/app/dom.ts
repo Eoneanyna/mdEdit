@@ -68,11 +68,17 @@ export const APP_SHELL_HTML = `
           <button id="btn-ai" aria-expanded="false" aria-controls="ai-drawer">${icon('spark')}AI 助手</button>
         </div>
       </header>
+      <div id="recovery-notice" role="status" hidden>
+        ${icon('history')}<span></span>
+        <button id="review-drafts">查看草稿</button>
+        <button id="dismiss-drafts" aria-label="稍后处理" title="稍后可从底部历史查看">稍后</button>
+      </div>
       <main class="editor-pane" id="editor-host"></main>
       <footer class="status">
         <button id="save-state" title="保存文档">${icon('check')}<span id="save-label"></span></button>
         <span id="status-path">未命名</span>
         <span id="status-mode" hidden>纯文本</span>
+        <button id="btn-history" title="草稿与版本历史" aria-label="草稿与版本历史">${icon('history')}<span>历史</span></button>
         <button id="btn-source" title="查看将保存的 Markdown 源码">${icon('source')}源码</button>
         <span id="status-count">—</span>
         <span class="status__hint" id="status-hint" role="status"></span>
