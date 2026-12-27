@@ -69,7 +69,7 @@
     "@milkdown/crepe": "^7.22.1",
     "@milkdown/kit": "^7.22.1",
     "@mozilla/readability": "^0.6.0",
-    "chokidar": "^5.0.0",
+    "chokidar": "^6.0.1",
     "electron-updater": "^6.8.11",
     "linkedom": "^0.18.15",
     "remark-gfm": "^4.0.1",
