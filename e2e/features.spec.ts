@@ -55,8 +55,6 @@ test('浮动工具栏提供格式刷,拾取后进入待应用状态', async () =
   await expect.poll(() => win.locator('.ProseMirror strong').count()).toBe(1)
 
   const brush = win.locator('button[data-toolbar-item="format-painter"]')
-  expect(await brush.count()).toBe(1)
-  expect(await brush.getAttribute('aria-label')).toBe('格式刷')
 
   // 用真实鼠标拖选源文字,浮动工具栏随之出现
   const box = await win.locator('.ProseMirror strong').first().boundingBox()
@@ -67,6 +65,8 @@ test('浮动工具栏提供格式刷,拾取后进入待应用状态', async () =
   await win.mouse.up()
 
   await expect(brush).toBeVisible()
+  expect(await brush.count()).toBe(1)
+  expect(await brush.getAttribute('aria-label')).toBe('格式刷')
   await brush.click()
   await expect(win.locator('.ProseMirror.mdedit-painter-active')).toBeVisible()
 })

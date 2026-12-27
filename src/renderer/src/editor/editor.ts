@@ -9,7 +9,7 @@ import {
   nodeViewCtx,
   remarkStringifyOptionsCtx
 } from '@milkdown/kit/core'
-import { remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
+import { remarkMarker, remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
 import {
   deleteSelectedCellsCommand,
   remarkGFMPlugin,
@@ -209,6 +209,7 @@ export async function createEditor(
   // 保存时尽量不改写用户原有的书写风格:
   // 1) 列表符号沿用更常见的 "-",而不是 remark-stringify 默认的 "*"
   crepe.editor.config((ctx) => {
+    ctx.set(remarkMarker.options.key, { list: false })
     ctx.set(remarkStringifyOptionsCtx, {
       ...ctx.get(remarkStringifyOptionsCtx),
       bullet: '-'
