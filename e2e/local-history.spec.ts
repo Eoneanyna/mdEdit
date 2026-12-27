@@ -131,6 +131,10 @@ test('后台冲突保留本机稿及原路径，取消并关闭该标签后清�
   await win.locator('#btn-history').click()
   await expect(win.locator('#history-diff del')).toContainText('其他程序写入')
   await expect(win.locator('#history-diff ins')).toContainText('本地尚未保存')
+  await expect(win.locator('.history-document small')).toHaveText(/ \/ 甲\.md$/)
+  await expect(win.locator('.history-document small')).toHaveAttribute('title', file)
+  await win.keyboard.press('Control+Tab')
+  await expect(win.locator('.tab.is-active .tab__label')).toHaveText('乙.md')
   await win.keyboard.press('Escape')
   await win.locator('.tab__close').first().click()
   await win.locator('[data-act=discard]').click()
@@ -139,4 +143,31 @@ test('后台冲突保留本机稿及原路径，取消并关闭该标签后清�
     return rows.ok && rows.value.entries.length
   }, dir)).toBe(0)
   expect(readFileSync(file, 'utf8')).toBe('其他程序写入\n')
+})
+
+test('刷新窗口仍能找到未保存内容，删除单条记录后同步更新恢复数量', async () => {
+  harness = await launchApp()
+  const { win } = harness
+  const root = makeWorkspace({ '示例.md': '旧文字\n' })
+  await win.evaluate(async ([dir, file]) => {
+    const { __actions, __editor } = window as unknown as Hooks
+    __actions.setAutoSave(false)
+    await __actions.setWorkspace(dir)
+    await __actions.openPath(file)
+    __editor.setMarkdown('刷新前的修改\n')
+  }, [root, join(root, '示例.md')])
+  await expect.poll(() => win.evaluate(async dir => {
+    const rows = await window.api.history.list(dir)
+    return rows.ok && rows.value.entries.some(row => row.live)
+  }, root)).toBe(true)
+  await win.reload()
+  await expect(win.locator('#recovery-notice')).toContainText('1 份')
+  await win.click('#review-drafts')
+  await expect(win.locator('#history-diff ins')).toContainText('刷新前的修改')
+  await expect(win.locator('#history-scope option:checked')).toContainText('1 待恢复')
+  await win.click('#history-delete')
+  await win.click('#history-yes')
+  await expect(win.locator('#history-scope option:checked')).not.toContainText('待恢复')
+  await expect(win.locator('#recovery-notice')).toBeHidden()
+  expect(readFileSync(join(root, '示例.md'), 'utf8')).toBe('旧文字\n')
 })

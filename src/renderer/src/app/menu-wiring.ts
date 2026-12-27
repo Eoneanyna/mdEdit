@@ -67,6 +67,10 @@ export function wireMenu(handlers: MenuHandlers): void {
   }
 
   for (const [channel, handler] of Object.entries(map)) {
-    window.api.onMenu(channel as MenuChannel, handler)
+    window.api.onMenu(channel as MenuChannel, () => {
+      // 原生菜单快捷键会绕过 HTML 对话框的焦点约束。
+      if (document.querySelector('#history-dialog[open], #source-dialog[open]')) return
+      handler()
+    })
   }
 }

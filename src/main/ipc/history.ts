@@ -30,8 +30,8 @@ function sessionFor(sender: WebContents): string {
     sender.off('render-process-gone', interrupted)
     sender.off('did-start-navigation', navigation)
   }
-  const navigation = (_event: Electron.Event, _url: string, inPlace: boolean, main: boolean): void => {
-    if (main && !inPlace) interrupted()
+  const navigation = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>): void => {
+    if (event.isMainFrame && !event.isSameDocument) interrupted()
   }
   owner.once('closed', closed)
   sender.once('render-process-gone', interrupted)

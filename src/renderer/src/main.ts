@@ -341,6 +341,7 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('keydown', (event) => {
     if (!event.ctrlKey || event.key !== 'Tab') return
     event.preventDefault()
+    if (document.querySelector('dialog[open]')) return
     void (event.shiftKey ? tabs.previous() : tabs.next())
   })
 

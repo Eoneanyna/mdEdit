@@ -23,6 +23,13 @@ function samePath(a: string | null, b: string | null): boolean {
   return window.api.platform === 'win32' ? a?.toLowerCase() === b?.toLowerCase() : a === b
 }
 
+function displayPath({ path, scope }: HistoryEntry): string {
+  if (!path) return '未指定保存位置'
+  if (!scope) return path
+  const file = path.slice(scope.length).replace(/\\/g, '/').replace(/^\//, '')
+  return baseName(scope) + ' / ' + file
+}
+
 export function createHistoryPanel(options: HistoryPanelOptions) {
   const api = window.api.history
   const { tracker, notify, getRoot, getFile } = options
@@ -144,8 +151,8 @@ export function createHistoryPanel(options: HistoryPanelOptions) {
     const name = el('.history-document strong')
     name.textContent = entry.name
     const origin = el('.history-document small')
-    origin.textContent = entry.path ?? '未指定保存位置'
-    origin.title = origin.textContent
+    origin.textContent = displayPath(entry)
+    origin.title = entry.path ?? origin.textContent
     el('.history-compare').hidden = disk === null || identical
     el('.history-compare span').hidden = whole
     view.textContent = whole ? '查看差异' : '查看全文'
@@ -210,7 +217,7 @@ export function createHistoryPanel(options: HistoryPanelOptions) {
       const tag = entry.conflict ? '外部冲突' : entry.type === 'draft' ? (entry.live ? '编辑中' : '待恢复') : '保存前'
       meta.textContent = tag + ' · ' + date.format(entry.time)
       row.append(title, meta)
-      if (entry.path) {
+      if (entry.path && (!entry.scope || entry.path.slice(entry.scope.length).replace(/^[\\/]/, '') !== entry.name)) {
         const path = document.createElement('small')
         path.textContent = entry.scope ? entry.path.slice(entry.scope.length).replace(/^[\\/]/, '') : entry.path
         row.appendChild(path)
@@ -247,6 +254,21 @@ export function createHistoryPanel(options: HistoryPanelOptions) {
     const count = result.value.scopes.reduce((sum, row) => sum + row.recoverable, 0)
     banner.hidden = count === 0
     el('#recovery-notice span').textContent = '有 ' + count + ' 份上次未保存的草稿'
+    if (modal.open) updateScopeLabels(result.value.scopes)
+  }
+
+  function updateScopeLabels(summary: Array<{ scope: HistoryScope; recoverable: number }>): void {
+    const root = getRoot()
+    scopeInput.replaceChildren(...[...scopes].map(([id, value]) => {
+      const count = summary.find(item => samePath(item.scope, value))?.recoverable ?? 0
+      const item = document.createElement('option')
+      item.value = id
+      item.selected = samePath(scope, value)
+      item.textContent = (value ? (samePath(root, value) ? '当前 · ' + baseName(value) : value) : '独立文档') +
+        (count ? ' · ' + count + ' 待恢复' : '')
+      return item
+    }))
+    scopeInput.title = scope ?? '独立文档'
   }
 
   async function open(recovery = false): Promise<void> {
@@ -267,16 +289,7 @@ export function createHistoryPanel(options: HistoryPanelOptions) {
     for (const value of available) {
       if (![...scopes.values()].some(item => samePath(item, value))) scopes.set(String(scopes.size), value)
     }
-    scopeInput.replaceChildren(...[...scopes].map(([id, value]) => {
-      const count = result.value.scopes.find(item => samePath(item.scope, value))?.recoverable ?? 0
-      const item = document.createElement('option')
-      item.value = id
-      item.selected = samePath(scope, value)
-      item.textContent = (value ? (samePath(root, value) ? '当前 · ' + baseName(value) : value) : '独立文档') +
-        (count ? ' · ' + count + ' 待恢复' : '')
-      return item
-    }))
-    scopeInput.title = scope ?? '独立文档'
+    updateScopeLabels(result.value.scopes)
     await load(recovery ? 'draft' : undefined)
   }
 
@@ -292,10 +305,14 @@ export function createHistoryPanel(options: HistoryPanelOptions) {
   view.onclick = () => { whole = !whole; if (selected) display(selected) }
 
   async function applyPolicy(next: HistoryPolicy): Promise<void> {
-    const result = await api.configure(scope, next)
+    const target = scope
+    const resume = next.enabled && !policy.enabled
+    const result = await api.configure(target, next)
+    if (result.ok && resume) tracker.resume(target)
+    if (!modal.open || scope !== target) return
     if (!result.ok) { status.textContent = result.error; policyControls(); return }
-    if (next.enabled && !policy.enabled) tracker.resume(scope)
     await load(type)
+    await updateNotice()
   }
   enabled.onchange = () => void applyPolicy({ ...policy, enabled: enabled.checked })
   days.onchange = () => {
@@ -304,8 +321,9 @@ export function createHistoryPanel(options: HistoryPanelOptions) {
     else void applyPolicy(next)
   }
   el('#history-clear').onclick = () => confirmAction('清空此范围的草稿和版本？原文件与已打开的内容会保留。', async () => {
+    const target = scope
     await tracker.flush()
-    const result = await api.clear(scope)
+    const result = await api.clear(target)
     if (!result.ok) { status.textContent = result.error; return }
     await load(type)
     await updateNotice()
