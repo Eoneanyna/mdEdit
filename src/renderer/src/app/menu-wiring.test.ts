@@ -30,6 +30,7 @@ function handlers(): MenuHandlers {
     save: vi.fn(),
     saveAs: vi.fn(),
     history: vi.fn(),
+    previewLink: vi.fn(),
     exportAs: vi.fn(),
     toggleOutline: vi.fn(),
     toggleSidebar: vi.fn(),

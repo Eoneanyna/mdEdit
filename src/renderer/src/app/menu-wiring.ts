@@ -12,6 +12,7 @@ export interface MenuHandlers {
   save: () => void
   saveAs: () => void
   history: () => void
+  previewLink: () => void
   exportAs: (target: 'text' | 'markdown') => void
   toggleOutline: () => void
   toggleSidebar: () => void
@@ -39,6 +40,7 @@ export function wireMenu(handlers: MenuHandlers): void {
     'menu:file-save': () => handlers.save(),
     'menu:file-save-as': () => handlers.saveAs(),
     'menu:history': handlers.history,
+    'menu:preview-link': handlers.previewLink,
     'menu:export-text': () => handlers.exportAs('text'),
     'menu:export-markdown': () => handlers.exportAs('markdown'),
     'menu:toggle-outline': () => handlers.toggleOutline(),

@@ -1,6 +1,7 @@
 import type { AutoUpdateSnapshot, UpdateCheckResult, UpdaterChoice, UpdaterEvent } from './update'
 import type { UpdaterPreferencesSnapshot } from './update'
 import type { HistoryApi, HistoryScope } from './history'
+import type { DocumentPreview } from './links'
 
 export type {
   AutoUpdateSnapshot,
@@ -27,6 +28,7 @@ export type MenuChannel =
   | 'menu:file-save'
   | 'menu:file-save-as'
   | 'menu:history'
+  | 'menu:preview-link'
   | 'menu:export-text'
   | 'menu:export-markdown'
   | 'menu:file-new-text'
@@ -208,6 +210,7 @@ export interface RendererApi {
   readDir: (dirPath: string) => Promise<Result<FileEntry[]>>
   searchWorkspace: (request: WorkspaceSearchRequest) => Promise<Result<WorkspaceSearchResult>>
   cancelWorkspaceSearch: () => void
+  previewLink: (source: string, href: string) => Promise<Result<DocumentPreview>>
 
   /** 弹出文件选择框 */
   chooseFile: () => Promise<string | null>

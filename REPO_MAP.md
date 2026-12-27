@@ -25,6 +25,7 @@
 - `ipc/`：按领域注册 IPC；`ipc/guard.ts` 把异常收敛为 `Result`；`ipc/close-guard.ts` 处理未保存关闭确认。
 - `workspace-search.ts` 与 `ipc/workspace.ts` 负责当前工作区文件名和正文搜索，限制遍历与读取量，支持取消。此路径独立于 AI 与 Python 检索服务。
 - `local-history.ts` 用内置 `node:sqlite` 保存草稿与保存前版本，数据库为 `userData/writing-history.sqlite`。`ipc/history.ts` 按渲染会话清理正常关闭的草稿，异常退出留待恢复。恢复副本必须独占创建。
+- `document-preview.ts` 依据 `shared/links.ts` 解析相对链接，在读取前校验工作区路径、真实路径、类型和大小。
 - `ipc/index.ts`：窗口/IOS 基础 IPC 与 `update:check`、`app:get-version` 等注册入口。
 - `ai/`：模型提供方、本地/联网检索、会话上下文、个人偏好与 RAG 子进程管理。
 - `pending-file.ts`：双击文件/命令行文件参数暂存与解析。
@@ -33,6 +34,7 @@
 
 - `app/dom.ts`：应用骨架 `APP_SHELL_HTML` 与 `el`/`requireRoot` 查询工具。
 - `app/workbench.ts` 管理侧栏、专注模式、最近文件、只读源码预览与窄窗切换。`app/appearance.ts` 将显示偏好存入本机 `localStorage`。
+- `links/preview.ts` 管理文档预览栈、编辑稿和回到原文的操作。`links/anchors.ts` 处理标题定位和重名后缀。`ui/markdown.ts` 在只读预览和 AI 回答间共用，只有文档预览允许相对链接。验收见 `e2e/link-preview.spec.ts`。
 - `search/workspace-search.ts` 处理搜索模式、键盘选择、请求取消与定位。Markdown 定位复用 `editor/citation.ts`，纯文本定位走 `editor/plain-text-editor.ts`。
 - `app/menu-wiring.ts`：`MenuChannel` → 应用动作映射。
 - `app/tab-manager.ts`：多标签状态、切换快照、脏标签关闭/保存保护 `closeAllForWindow`。

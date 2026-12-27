@@ -173,6 +173,7 @@ export function buildAppMenu(): void {
       label: '视图',
       submenu: [
         { label: '大纲', accelerator: 'CmdOrCtrl+K', click: () => emit('menu:toggle-outline') },
+        { label: '预览光标处的链接', accelerator: 'Alt+Enter', click: () => emit('menu:preview-link') },
         { label: '切换侧栏', accelerator: 'CmdOrCtrl+J', click: () => emit('menu:toggle-sidebar') },
         { label: '专注写作', accelerator: 'CmdOrCtrl+Shift+J', click: () => emit('menu:toggle-focus') },
         { type: 'separator' },

@@ -4,6 +4,7 @@ import { ipcMain } from 'electron'
 import { type FileEntry, type FileKind, type WorkspaceSearchRequest, kindOf } from '@shared/ipc'
 import * as store from '../store'
 import { searchWorkspace } from '../workspace-search'
+import { readDocumentPreview } from '../document-preview'
 import { pickOnePath } from './dialogs'
 import { guard } from './guard'
 
@@ -55,6 +56,12 @@ export function registerWorkspaceIpc(): void {
   })
 
   ipcMain.handle('workspace:read-dir', (_event, dirPath: string) => guard(() => readDir(dirPath)))
+  ipcMain.handle('workspace:preview-link', (_event, source: string, href: string) => guard(async () => {
+    const workspace = store.getLastWorkspace()
+    const doc = await readDocumentPreview(workspace, source, href)
+    if (workspace !== store.getLastWorkspace()) throw new Error('工作区已切换，请重新打开链接')
+    return doc
+  }))
 
   // 不接受渲染层传入的根目录。每个窗口最多保留一轮搜索。
   const searches = new WeakMap<Electron.WebContents, AbortController>()

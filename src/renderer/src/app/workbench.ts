@@ -1,5 +1,7 @@
 import type { EditorHandle } from '../editor/editor'
 import { createWorkspaceSearch } from '../search/workspace-search'
+import { createLinkPreview } from '../links/preview'
+import type { TabManager } from './tab-manager'
 import type { DocumentState } from '../state/document'
 import { icon } from '../ui/icons'
 import { showPopup } from '../ui/popup'
@@ -12,6 +14,7 @@ type Panel = 'files' | 'outline' | 'search'
 interface WorkbenchOptions {
   doc: DocumentState
   editor: EditorHandle
+  tabs: TabManager
   ai: AiPanelWiring
   files: FileActions
   openFolder: () => Promise<void>
@@ -37,6 +40,7 @@ export function createWorkbench(options: WorkbenchOptions) {
   let collapsed = false
   let focused = false
   let reopenAssistant = false
+  let assistantBeforePreview = false
 
   const search = createWorkspaceSearch({
     container: el('#workspace-search'),
@@ -49,16 +53,31 @@ export function createWorkbench(options: WorkbenchOptions) {
   })
 
   const renderLayout = (): void => {
-    const aiOpen = drawer.classList.contains('is-open')
-    sidebar.hidden = collapsed || focused || (compact.matches && aiOpen)
+    const sideOpen = shell.querySelector('.side-drawer.is-open') !== null
+    sidebar.hidden = collapsed || focused || (compact.matches && sideOpen)
     shell.classList.toggle('is-focused', focused)
     sidebarButton.setAttribute('aria-expanded', String(!sidebar.hidden))
     focusButton.setAttribute('aria-pressed', String(focused))
     focusButton.title = (focused ? '退出专注' : '专注写作') + (mac ? ' (⌘⇧J)' : ' (Ctrl+Shift+J)')
     focusButton.setAttribute('aria-label', focused ? '退出专注' : '专注写作')
   }
+  const links = createLinkPreview({
+    doc, editor, tabs: options.tabs, getWorkspace: options.getWorkspace, notify,
+    openFile: path => files.openPath(path, false, false),
+    visibility: (visible, restore) => {
+      if (visible) {
+        assistantBeforePreview = drawer.classList.contains('is-open')
+        if (assistantBeforePreview) ai.toggle(false)
+      } else {
+        if (restore && assistantBeforePreview) ai.toggle(true)
+        assistantBeforePreview = false
+      }
+      renderLayout()
+    }
+  })
   function setFocus(value: boolean): void {
     if (focused === value) return
+    links.close()
     focused = value
     if (focused) {
       reopenAssistant = drawer.classList.contains('is-open')
@@ -71,6 +90,7 @@ export function createWorkbench(options: WorkbenchOptions) {
   }
   function showSidebar(): void {
     setFocus(false)
+    if (compact.matches) links.close(false)
     if (compact.matches && drawer.classList.contains('is-open')) ai.toggle(false)
     collapsed = false
     renderLayout()
@@ -94,6 +114,7 @@ export function createWorkbench(options: WorkbenchOptions) {
     if (tab === 'search') search.focus(mode)
   }
   function toggleAi(): void {
+    links.close(false)
     if (focused) { reopenAssistant = false; setFocus(false) }
     ai.toggle()
     renderLayout()
@@ -132,6 +153,7 @@ export function createWorkbench(options: WorkbenchOptions) {
   const toggleFocus = (): void => setFocus(!focused)
   const toggleOutline = (): void => setTab(!sidebar.hidden && panel === 'outline' ? 'files' : 'outline')
   function workspaceChanged(): void {
+    links.close(false, false)
     search.workspaceChanged()
   }
 
@@ -157,7 +179,11 @@ export function createWorkbench(options: WorkbenchOptions) {
   window.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
         document.querySelector('dialog[open], :popover-open, .popup, .prompt-mask, .table-picker-overlay, .search-bar:not([hidden])')) return
-    if (focused) {
+    if (links.isOpen()) {
+      event.preventDefault()
+      event.stopPropagation()
+      links.close()
+    } else if (focused) {
       if (document.querySelector('.mdedit-painter-active, .milkdown-slash-menu[data-show="true"], .milkdown-toolbar[data-show="true"], .milkdown-link-edit[data-show="true"]')) return
       event.preventDefault()
       event.stopPropagation()
@@ -195,6 +221,6 @@ export function createWorkbench(options: WorkbenchOptions) {
     lastPath = path
   })
   renderLayout()
-  return { setTab, toggleOutline, toggleAi, toggleSidebar, toggleFocus, quickOpen, openFileDialog,
+  return { setTab, toggleOutline, toggleAi, toggleSidebar, toggleFocus, quickOpen, openFileDialog, previewLink: links.atCursor,
     workspaceChanged, searchWorkspace: () => setTab('search') }
 }

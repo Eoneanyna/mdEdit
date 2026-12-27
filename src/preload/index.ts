@@ -71,6 +71,7 @@ const api: RendererApi = {
 
   searchWorkspace: (request) => ipcRenderer.invoke('workspace:search', request),
   cancelWorkspaceSearch: () => ipcRenderer.send('workspace:cancel-search'),
+  previewLink: (source, href) => ipcRenderer.invoke('workspace:preview-link', source, href),
 
   chooseFile: (): Promise<string | null> => ipcRenderer.invoke('file:choose'),
 

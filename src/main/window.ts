@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, shell } from 'electron'
 import { TEST_HOOKS_FLAG } from '@shared/ipc'
+import { isWebLink } from '@shared/links'
 import { attachCloseGuard } from './ipc/close-guard'
 
 // 自动化验证时才透传给渲染进程,正常启动不会带上
@@ -60,9 +61,11 @@ export function createMainWindow(): BrowserWindow {
 
   // 文档里的外部链接交给系统浏览器,不在应用内新开窗口
   window.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    if (isWebLink(url) && !backgroundTest) void shell.openExternal(url).catch(() => {})
     return { action: 'deny' }
   })
+  // 中键、拖放或第三方组件产生的导航不能把编辑器页面替换为本地文件。
+  window.webContents.on('will-navigate', event => event.preventDefault())
 
   const devServerUrl = process.env['ELECTRON_RENDERER_URL']
   if (devServerUrl) {

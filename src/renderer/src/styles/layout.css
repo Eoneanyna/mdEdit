@@ -91,8 +91,8 @@
 }
 .is-focused #btn-focus { padding: 0 10px; }
 .is-focused #btn-focus span { display: inline; font-size: 12px; }
-.ai-drawer { display: none; }
-.ai-drawer.is-open {
+.side-drawer { display: none; min-width: 0; }
+.side-drawer.is-open {
   display: flex;
   flex: 0 0 362px;
   flex-direction: column;
@@ -108,7 +108,7 @@
 .ai-drawer__title .ui-icon { color: var(--accent); width: 18px; height: 18px; }
 .ai-drawer__body { flex: 1; min-height: 0; }
 @media (max-width: 879px) {
-  .ai-drawer.is-open {
+  .side-drawer.is-open {
     position: absolute;
     inset: 0 0 0 auto;
     width: 362px;

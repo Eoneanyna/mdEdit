@@ -8,7 +8,7 @@
   flex-direction: column;
 }
 .sidebar:not([hidden]) { display: flex; }
-.app:has(.ai-drawer.is-open) .sidebar { flex-basis: min(var(--sidebar-width), calc(100vw - 840px)); }
+.app:has(.side-drawer.is-open) .sidebar { flex-basis: min(var(--sidebar-width), calc(100vw - 840px)); }
 .sidebar__brand {
   display: flex;
   gap: 3px;

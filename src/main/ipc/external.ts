@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { basename, extname } from 'node:path'
 import { ipcMain, shell } from 'electron'
 import { type ExternalApp, type FileKind, kindOf } from '@shared/ipc'
+import { isWebLink } from '@shared/links'
 import * as store from '../store'
 import { pickOnePath } from './dialogs'
 import { guard } from './guard'
@@ -43,6 +44,7 @@ function launch(appPath: string, filePath: string): void {
 export function registerExternalIpc(): void {
   ipcMain.handle('external:open-url', (_event, url: string) =>
     guard(async () => {
+      if (!isWebLink(url)) throw new Error('不支持打开此类型的链接')
       await shell.openExternal(url)
       return null
     })

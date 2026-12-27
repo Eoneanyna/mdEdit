@@ -84,7 +84,21 @@ export const APP_SHELL_HTML = `
         <span class="status__hint" id="status-hint" role="status"></span>
       </footer>
     </div>
-    <aside class="ai-drawer" id="ai-drawer" aria-label="AI 助手" inert>
+    <aside class="side-drawer link-drawer" id="link-drawer" aria-label="链接预览" inert>
+      <div class="link-drawer__bar">
+        <button id="link-back" aria-label="返回上一个预览" title="返回上一个预览">${icon('chevron')}</button>
+        <strong>链接预览</strong>
+        <button id="link-open" title="在编辑区打开文档">在标签页打开</button>
+        <button id="link-close" aria-label="关闭预览" title="关闭预览 (Esc)">${icon('close')}</button>
+      </div>
+      <div class="link-drawer__context">
+        <div class="link-drawer__path">${icon('file')}<span id="link-path"></span></div>
+        <select id="link-heading" aria-label="预览中的标题"></select>
+        <div id="link-note" role="status"></div>
+      </div>
+      <article id="link-content" tabindex="0" aria-label="只读预览"></article>
+    </aside>
+    <aside class="side-drawer ai-drawer" id="ai-drawer" aria-label="AI 助手" inert>
       <div class="ai-drawer__header">
         <span class="ai-drawer__title">${icon('spark')}AI 助手</span>
         <button class="icon-btn" id="ai-drawer-close" type="button" title="关闭助手" aria-label="关闭助手">${icon('close')}</button>

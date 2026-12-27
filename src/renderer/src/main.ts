@@ -262,7 +262,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const workbench = createWorkbench({
-    doc, editor, ai, files, notify,
+    doc, editor, ai, files, tabs, notify,
     newDocument: () => newDocument('markdown'),
     getWorkspace: () => tree.rootPath,
     refreshOutline: () => outline.refresh(),
@@ -280,6 +280,7 @@ async function bootstrap(): Promise<void> {
     save: () => void files.save(false),
     saveAs: () => void files.save(true),
     history: () => void history.open(),
+    previewLink: workbench.previewLink,
     exportAs: (target) => void files.exportAs(target),
     toggleOutline: workbench.toggleOutline,
     toggleAi: workbench.toggleAi,
