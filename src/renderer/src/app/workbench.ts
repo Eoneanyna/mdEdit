@@ -119,6 +119,12 @@ export function createWorkbench(options: WorkbenchOptions) {
     ai.toggle()
     renderLayout()
   }
+  function rewrite(): void {
+    links.close(false)
+    if (focused) { reopenAssistant = false; setFocus(false) }
+    ai.toggle(true, 'rewrite')
+    renderLayout()
+  }
   function openSource(): void {
     if (doc.kind === 'text') return
     const source = el<HTMLTextAreaElement>('#source-text')
@@ -221,6 +227,6 @@ export function createWorkbench(options: WorkbenchOptions) {
     lastPath = path
   })
   renderLayout()
-  return { setTab, toggleOutline, toggleAi, toggleSidebar, toggleFocus, quickOpen, openFileDialog, previewLink: links.atCursor,
+  return { setTab, toggleOutline, toggleAi, rewrite, toggleSidebar, toggleFocus, quickOpen, openFileDialog, previewLink: links.atCursor,
     workspaceChanged, searchWorkspace: () => setTab('search') }
 }

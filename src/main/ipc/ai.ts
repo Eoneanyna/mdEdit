@@ -9,47 +9,51 @@ import { AiProfileStore, enforceLocalPrivacy } from '../ai/profile'
 import { restartRagProcess } from '../ai/rag-process'
 import { validateRequest } from '../ai/conversation'
 import { testAiConnection } from '../ai/connection'
+import type { RewriteRequest } from '@shared/rewrite'
+import { rewriteSelection } from '../ai/rewrite'
 import { backgroundTest } from '../window'
 
 export function registerAiIpc(): void {
   const profile = new AiProfileStore(join(app.getPath('userData'), 'ai'))
-  const active = new Map<number, AbortController>()
-  ipcMain.handle('ai:test-connection', async (event, config: AiConfig) => {
-    const id = event.sender.id
+  const active = new Map<number, { controller: AbortController; rewrite: boolean }>()
+  async function run<T>(sender: Electron.WebContents, rewrite: boolean, execute: (signal: AbortSignal) => Promise<T>): Promise<Result<T>> {
+    const id = sender.id
     if (active.has(id)) return { ok: false, error: '已有 AI 请求进行中，请等待或停止' }
     const controller = new AbortController()
     const destroyed = (): void => controller.abort()
-    active.set(id, controller); event.sender.once('destroyed', destroyed)
-    try { return await guard(() => testAiConnection(config, profile.getPrivacy(), controller.signal)) }
-    finally { active.delete(id); event.sender.removeListener('destroyed', destroyed) }
-  })
-  ipcMain.handle('ai:query', async (event, req: AiQueryRequest) => {
-    const id = event.sender.id
-    if (active.has(id)) return { ok: false, error: '已有问答进行中，请等待或停止生成' }
-    const controller = new AbortController()
-    const destroyed = (): void => controller.abort()
-    active.set(id, controller)
-    event.sender.once('destroyed', destroyed)
+    active.set(id, { controller, rewrite })
+    sender.once('destroyed', destroyed)
     try {
-      return await guard(async () => {
-        const request = validateRequest(req)
-        const privacy = profile.getPrivacy()
-        if (privacy.localOnly && request.mode === 'auto') request.useWeb = false
-        enforceLocalPrivacy(request, privacy)
-        const preferences = privacy.personalize ? profile.get().markdown : undefined
-        const result = await queryAi(request, store.getLastWorkspace(), controller.signal,
-          request.requestId ? update => { if (!event.sender.isDestroyed()) event.sender.send('ai:event', update) } : undefined, preferences)
-        controller.signal.throwIfAborted()
-        try { result.learnedPreferences = profile.learn(request.question) }
-        catch { result.notices.push('本轮回答已完成，但个人偏好未能保存。') }
-        return result
-      })
+      return await guard(() => execute(controller.signal))
     } finally {
       active.delete(id)
-      event.sender.removeListener('destroyed', destroyed)
+      sender.removeListener('destroyed', destroyed)
     }
-  })
-  ipcMain.handle('ai:cancel', (event) => { active.get(event.sender.id)?.abort() })
+  }
+  ipcMain.handle('ai:test-connection', (event, config: AiConfig) =>
+    run(event.sender, false, signal => testAiConnection(config, profile.getPrivacy(), signal)))
+  ipcMain.handle('ai:rewrite', (event, request: RewriteRequest) =>
+    run(event.sender, true, signal => rewriteSelection(request, store.getAiConfig(), profile.getPrivacy(), signal)))
+  ipcMain.handle('ai:query', (event, req: AiQueryRequest) =>
+    run(event.sender, false, async signal => {
+      const request = validateRequest(req)
+      const privacy = profile.getPrivacy()
+      if (privacy.localOnly && request.mode === 'auto') request.useWeb = false
+      enforceLocalPrivacy(request, privacy)
+      const preferences = privacy.personalize ? profile.get().markdown : undefined
+      const result = await queryAi(request, store.getLastWorkspace(), signal,
+        request.requestId ? update => { if (!event.sender.isDestroyed()) event.sender.send('ai:event', update) } : undefined, preferences)
+      signal.throwIfAborted()
+      try { result.learnedPreferences = profile.learn(request.question) }
+      catch { result.notices.push('本轮回答已完成，但个人偏好未能保存。') }
+      return result
+    }))
+  function cancel(sender: Electron.WebContents, rewrite: boolean): void {
+    const task = active.get(sender.id)
+    if (task?.rewrite === rewrite) task.controller.abort()
+  }
+  ipcMain.handle('ai:cancel', event => cancel(event.sender, false))
+  ipcMain.handle('ai:rewrite-cancel', event => cancel(event.sender, true))
   ipcMain.handle('ai:rag-status', () => getRagStatus())
   ipcMain.handle('ai:rag-restart', () => guard(async () => {
     if (active.size) throw new Error('请在当前问答结束后重启检索服务')

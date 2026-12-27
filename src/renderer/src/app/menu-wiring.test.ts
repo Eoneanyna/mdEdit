@@ -38,6 +38,7 @@ function handlers(): MenuHandlers {
     quickOpen: vi.fn(),
     searchWorkspace: vi.fn(),
     toggleAi: vi.fn(),
+    rewrite: vi.fn(),
     openFind: vi.fn(),
     checkUpdates: vi.fn(),
     setAutoCheckUpdate: vi.fn(),

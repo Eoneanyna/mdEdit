@@ -118,6 +118,15 @@ export class PlainTextEditor {
     return this.#textarea.selectionStart
   }
 
+  /** 通过 Chromium 的编辑命令合并为一次原生撤销，不读写系统剪贴板。 */
+  applyRewrite({ from, to, text }: { from: number; to: number; text: string }): void {
+    this.focus()
+    this.#textarea.setSelectionRange(from, to)
+    if (document.activeElement !== this.#textarea || !document.execCommand('insertText', false, text)) {
+      throw new Error('无法应用改写，请重新选择正文')
+    }
+  }
+
   /** 文本框统一用 LF；同一片段多次出现时，从命中的行开始找。 */
   revealSource(source: AiSource): CitationMatch {
     const text = this.#editingText()

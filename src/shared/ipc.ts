@@ -39,6 +39,7 @@ export type MenuChannel =
   | 'menu:quick-open'
   | 'menu:workspace-search'
   | 'menu:ai-toggle'
+  | 'menu:ai-rewrite'
   | 'menu:check-update'
   | 'menu:update-auto-check'
   | 'menu:update-auto-download'
@@ -306,6 +307,8 @@ export interface RendererApi {
   testAiConnection: (config: AiConfig) => Promise<Result<{ model: string; latencyMs: number }>>
   /** AI 助手:发起一次检索增强问答 */
   aiQuery: (req: AiQueryRequest) => Promise<Result<AiQueryResponse>>
+  rewriteSelection: (request: import('./rewrite').RewriteRequest) => Promise<Result<string[]>>
+  cancelRewrite: () => Promise<void>
   cancelAiQuery: () => Promise<void>
   onAiEvent: (handler: (event: AiQueryEvent) => void) => () => void
   getRagStatus: () => Promise<RagStatus>

@@ -20,6 +20,7 @@ export interface MenuHandlers {
   quickOpen: () => void
   searchWorkspace: () => void
   toggleAi: () => void
+  rewrite: () => void
   openFind: () => void
   checkUpdates: () => void
   setAutoCheckUpdate: (enabled: boolean) => void
@@ -49,6 +50,7 @@ export function wireMenu(handlers: MenuHandlers): void {
     'menu:quick-open': handlers.quickOpen,
     'menu:workspace-search': handlers.searchWorkspace,
     'menu:ai-toggle': () => handlers.toggleAi(),
+    'menu:ai-rewrite': () => handlers.rewrite(),
     'menu:find': () => handlers.openFind(),
     'menu:check-update': () => handlers.checkUpdates(),
     'menu:update-auto-check': () =>

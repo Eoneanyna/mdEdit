@@ -100,10 +100,15 @@ export const APP_SHELL_HTML = `
     </aside>
     <aside class="side-drawer ai-drawer" id="ai-drawer" aria-label="AI 助手" inert>
       <div class="ai-drawer__header">
-        <span class="ai-drawer__title">${icon('spark')}AI 助手</span>
+        <div class="ai-drawer__title">
+          ${icon('spark')}
+          <button id="ai-chat" aria-controls="ai-panel" aria-pressed="true">问答</button>
+          <button id="ai-rewrite" aria-controls="rewrite-panel" aria-pressed="false">改写选区</button>
+        </div>
         <button class="icon-btn" id="ai-drawer-close" type="button" title="关闭助手" aria-label="关闭助手">${icon('close')}</button>
       </div>
       <div class="ai-drawer__body" id="ai-panel"></div>
+      <section class="ai-drawer__body rewrite-panel" id="rewrite-panel" aria-label="改写选区" hidden></section>
     </aside>
     <section id="style-panel" popover aria-label="外观">
       <h2>外观</h2>

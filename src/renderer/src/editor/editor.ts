@@ -44,6 +44,10 @@ import {
 } from './format-painter'
 import { attachTableContextMenu } from './table-menu'
 import { PlainTextEditor } from './plain-text-editor'
+import {
+  acceptedPassages, applyMarkdownRewrite, markdownPassages, samePassages, selectedBounds,
+  textPassages, textReplacement, type RewriteEditor
+} from './rewrite'
 import { extractTableBlocks, preserveOriginalTables, type TableBlock } from './table-preserve'
 import {
   alignTableColumns,
@@ -114,6 +118,7 @@ export interface EditorHandle {
   /** 在指定文档位置插入图片;用于粘贴时选区已被浏览器处理掉的场景 */
   insertImageAt: (src: string, pos: number) => { ok: boolean; next: number }
   getSelection: () => { text: string; from: number; to: number }
+  rewrite?: RewriteEditor
   revealSource: (source: AiSource, lineContext?: string) => CitationMatch
   /** 查找替换 */
   search: EditorSearch
@@ -172,6 +177,7 @@ export async function createEditor(
   let painterListener: (active: boolean) => void = () => {}
   const tableMenuListeners: Array<(inTable: boolean) => void> = []
   let mode: EditorMode = 'markdown'
+  let revision = 0
   let originalTables: TableBlock[] = extractTableBlocks(defaultValue)
   let tableCacheInput: string | null = null
   let tableCacheOutput = ''
@@ -358,6 +364,7 @@ export async function createEditor(
       key: new PluginKey('MDEDIT_TABLE_MENU_STATE'),
       view: () => ({
         update: (currentView, prevState) => {
+          if (currentView.state.doc !== prevState.doc) revision++
           if (currentView.state.selection === prevState.selection && currentView.state.doc === prevState.doc) return
           const inside = isInTable(currentView.state)
           for (const listener of tableMenuListeners) listener(inside)
@@ -405,6 +412,7 @@ export async function createEditor(
   const plainEditor = new PlainTextEditor({
     onInput: (content) => {
       if (mode !== 'text') return
+      revision++
       for (const handler of changeHandlers) handler(content)
     }
   })
@@ -431,13 +439,34 @@ export async function createEditor(
     return tableCacheOutput
   }
 
+  const rewrite: RewriteEditor = {
+    capture: bounds => {
+      const { from, to } = bounds ?? (mode === 'text' ? plainEditor.getSelection() : selectedBounds(view))
+      const passages = mode === 'text'
+        ? textPassages(plainEditor.getEditingText(), from, to)
+        : markdownPassages(view.state.doc, from, to)
+      return { from, to, passages, revision }
+    },
+    current: snapshot => revision === snapshot.revision,
+    apply: (snapshot, choices) => {
+      if (!rewrite.current(snapshot) || !samePassages(snapshot, rewrite.capture(snapshot))) {
+        throw new Error('原文已变化，请重新比对')
+      }
+      const edits = acceptedPassages(snapshot, choices)
+      if (mode === 'text') plainEditor.applyRewrite(textReplacement(plainEditor.getEditingText(), edits))
+      else applyMarkdownRewrite(view, edits)
+    }
+  }
+
   return {
     getMarkdown,
+    rewrite,
     getText: () => mode === 'text'
       ? plainEditor.getEditingText()
       : (root.querySelector('.ProseMirror')?.textContent ?? ''),
     setMode: (nextMode) => {
       if (nextMode === mode) return
+      revision++
       mode = nextMode
       root.classList.toggle('is-plain-text', mode === 'text')
       if (mode === 'text') plainEditor.syncLayout()
@@ -485,6 +514,7 @@ export async function createEditor(
     },
 
     setMarkdown: (markdown) => {
+      revision++
       if (mode === 'text') {
         plainEditor.setContent(markdown)
         return

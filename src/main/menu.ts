@@ -187,7 +187,8 @@ export function buildAppMenu(): void {
     {
       label: 'AI',
       submenu: [
-        { label: 'AI 助手', accelerator: 'CmdOrCtrl+Shift+A', click: () => emit('menu:ai-toggle') }
+        { label: 'AI 助手', accelerator: 'CmdOrCtrl+Shift+A', click: () => emit('menu:ai-toggle') },
+        { label: '改写选区…', accelerator: 'CmdOrCtrl+Alt+R', click: () => emit('menu:ai-rewrite') }
       ]
     },
     {

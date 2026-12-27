@@ -174,6 +174,8 @@ const api: RendererApi = {
   setAiConfig: (config: AiConfig): Promise<void> => ipcRenderer.invoke('ai:set-config', config),
   testAiConnection: (config: AiConfig) => ipcRenderer.invoke('ai:test-connection', config),
   aiQuery: (req: AiQueryRequest): Promise<Result<AiQueryResponse>> => ipcRenderer.invoke('ai:query', req),
+  rewriteSelection: (request) => ipcRenderer.invoke('ai:rewrite', request),
+  cancelRewrite: () => ipcRenderer.invoke('ai:rewrite-cancel'),
   cancelAiQuery: (): Promise<void> => ipcRenderer.invoke('ai:cancel'),
   onAiEvent: (handler: (event: AiQueryEvent) => void): (() => void) => subscribe('ai:event', handler),
   getRagStatus: (): Promise<RagStatus> => ipcRenderer.invoke('ai:rag-status'),

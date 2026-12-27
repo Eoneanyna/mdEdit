@@ -28,6 +28,7 @@
 - `document-preview.ts` 依据 `shared/links.ts` 解析相对链接，在读取前校验工作区路径、真实路径、类型和大小。
 - `ipc/index.ts`：窗口/IOS 基础 IPC 与 `update:check`、`app:get-version` 等注册入口。
 - `ai/`：模型提供方、本地/联网检索、会话上下文、个人偏好与 RAG 子进程管理。
+- `ai/rewrite.ts` 通过已保存的模型设置发起独立改写请求，验证目标、隐私设置和段落对应关系。`ipc/ai.ts` 管理问答、连接测试与改写的互斥和取消。
 - `pending-file.ts`：双击文件/命令行文件参数暂存与解析。
 
 ### 渲染进程（`src/renderer/src`）
@@ -48,6 +49,7 @@
 - `ui/prompt.ts`、`ui/close-tab-dialog.ts`、`ui/dialog-shell.ts`、`ui/update-dialog.ts`：通用输入/三选一/检查更新对话框；`dialog-shell.ts` 支持 `modal: false` 的非模态 `.update-notice` 提示（不创建遮罩、不捕获 Esc、不抢焦点），`update-dialog.ts` 支持展示元数据回退原因 `notice`。`ui/popup.ts` 为通用浮层菜单（支持关闭后回调恢复焦点）；`ui/table-grid-picker.ts` 为插入表格的图形化网格选择器（10×10 hover 网格 + 自定义行列输入与校验）。
 - `app/update-flow.ts`：自动更新状态 → 界面映射；首次发现选择、下载进度/完成非模态提示、稍后处理、离线/恢复提示、元数据异常回退手动下载页，并在 `online`/`offline` 事件同步网络状态到主进程。
 - `ai/`：AI 面板、会话、模型配置、发送流程与面板渲染。
+- `ai/rewrite-panel.ts` 锁定原稿版本与标签。`ai/rewrite-review.ts` 处理逐段决定，`editor/rewrite.ts` 负责提取选中文字并把接受的修改合并为一次可撤销编辑。验收见 `e2e/rewrite.spec.ts`。
 
 ### 共享层（`src/shared`）
 

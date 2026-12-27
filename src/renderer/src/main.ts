@@ -284,6 +284,7 @@ async function bootstrap(): Promise<void> {
     exportAs: (target) => void files.exportAs(target),
     toggleOutline: workbench.toggleOutline,
     toggleAi: workbench.toggleAi,
+    rewrite: workbench.rewrite,
     openFind: () => searchBar.open(),
     checkUpdates: () => checkForUpdates(),
     setAutoCheckUpdate: (enabled) => void window.api.setAutoCheckUpdate(enabled),
