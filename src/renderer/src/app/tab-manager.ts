@@ -177,9 +177,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
     if (snapshot.fromDisk && path) {
       doc.open({ path, name, content: rawContent, kind })
     } else {
-      editor.setMode(snapshot.kind)
-      editor.setMarkdown(snapshot.markdown)
-      doc.restoreState(snapshot.document)
+      doc.restoreState(snapshot.document, snapshot.markdown)
     }
     editor.setCursor(snapshot.cursor)
     restoreRatio(snapshot.ratio)

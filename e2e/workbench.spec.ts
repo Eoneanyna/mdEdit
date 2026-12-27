@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import type { EditorView } from '@milkdown/kit/prose/view'
+import { copyFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { launchApp, makeWorkspace, type AppHarness, type PageHooks } from './helpers'
 
 let harness: AppHarness | undefined
@@ -51,6 +53,9 @@ test('外观与侧栏宽度独立保存，源码预览不改正文和脏标记',
   await win.keyboard.press('Escape')
   await expect(win.locator('#source-dialog')).toBeHidden()
   expect(await win.evaluate(() => (window as unknown as PageHooks).__doc.dirty)).toBe(false)
+  expect(await win.evaluate(() => (window as unknown as PageHooks).__editor.getMarkdown())).toContain('- 第一项\n- 第二项')
+  expect(await win.evaluate(() => (window as unknown as PageHooks).__actions.save())).toBe(true)
+  expect(readFileSync(join(dir, '格式.md'), 'utf8')).toBe(source)
   await win.locator('.sidebar__resize').press('ArrowRight')
   await win.locator('#btn-style').click()
   await win.selectOption('#theme', 'dark')
@@ -96,4 +101,57 @@ test('打开文首含图片的文档，直接输入不覆盖原图', async () =>
   const saved = readFileSync(file, 'utf8')
   expect(saved).toContain('![封面](cover.png)')
   expect(saved).toContain('新增正文与![标记](mark.png)插图')
+})
+
+test('相对路径图片保留替代文本和比例，缩放后标脏并在保存重开后生效', async () => {
+  const { win } = harness!
+  type ImageHooks = PageHooks & { __editor: { getView(): EditorView } }
+  const source = '![cover|0.75](images/cover.png)\n'
+  const dir = makeWorkspace({ 'images/cover.png': '', '封面.md': source })
+  copyFileSync(join(__dirname, '..', 'build', 'icon.png'), join(dir, 'images', 'cover.png'))
+  const file = join(dir, '封面.md')
+  const image = win.locator('.milkdown-image-block img')
+  const open = async () => {
+    await win.evaluate(async path => {
+      const { __actions } = window as unknown as PageHooks
+      __actions.setAutoSave(false)
+      await __actions.openPath(path)
+    }, file)
+    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0)
+    return win.evaluate(() => {
+      const { __editor, __doc } = window as unknown as ImageHooks
+      const { alt, ratio, src } = __editor.getView().state.doc.firstChild!.attrs
+      return { alt, ratio, src, dirty: __doc.dirty }
+    })
+  }
+  expect(await open()).toEqual({ alt: 'cover', ratio: 0.75, src: 'images/cover.png', dirty: false })
+  await expect(image).toHaveJSProperty('complete', true)
+  await win.evaluate(() => {
+    const view = (window as unknown as ImageHooks).__editor.getView()
+    view.dispatch(view.state.tr.setNodeAttribute(0, 'ratio', 0.5))
+  })
+  expect(await win.evaluate(() => (window as unknown as PageHooks).__doc.dirty)).toBe(true)
+  expect(await win.evaluate(() => (window as unknown as PageHooks).__actions.save())).toBe(true)
+  expect(readFileSync(file, 'utf8')).toBe('![cover|0.50](images/cover.png)\n')
+  expect(await win.evaluate(() => {
+    const { tabs } = (window as unknown as PageHooks).__actions
+    return tabs.close(tabs.active()!)
+  })).toBe(true)
+  expect(await open()).toEqual({ alt: 'cover', ratio: 0.5, src: 'images/cover.png', dirty: false })
+})
+
+test('多标签切换时相同的相对图片路径按各自目录显示', async () => {
+  const { win } = harness!
+  const source = '![cover](cover.png)\n'
+  const dir = makeWorkspace({ 'one/doc.md': source, 'two/doc.md': source })
+  const image = win.locator('.milkdown-image-block img')
+  for (const folder of ['one', 'two']) {
+    const target = join(dir, folder, 'cover.png')
+    copyFileSync(join(__dirname, '..', 'build', folder === 'one' ? 'icon.png' : 'icon-small.png'), target)
+    await win.evaluate(path => (window as unknown as PageHooks).__actions.openPath(path), join(dir, folder, 'doc.md'))
+    await expect(image).toHaveAttribute('src', pathToFileURL(target).href)
+  }
+  await win.evaluate(() => (window as unknown as PageHooks).__actions.tabs.next())
+  await expect(image).toHaveAttribute('src', pathToFileURL(join(dir, 'one', 'cover.png')).href)
+  expect(await win.evaluate(() => (window as unknown as PageHooks).__doc.dirty)).toBe(false)
 })

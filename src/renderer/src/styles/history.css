@@ -16,10 +16,10 @@
   color: var(--diff-remove-ink);
 }
 #recovery-notice:not([hidden]) {
-  padding: 7px 14px;
+  padding: var(--notice-padding);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 13px;
+  font-size: var(--font-size-small);
   display: flex;
   align-items: center;
   gap: 8px;

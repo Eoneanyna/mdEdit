@@ -9,8 +9,7 @@ import {
   nodeViewCtx,
   remarkStringifyOptionsCtx
 } from '@milkdown/kit/core'
-import { imageBlockSchema } from '@milkdown/kit/component/image-block'
-import { imageSchema, remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
+import { remarkMarker, remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark'
 import {
   deleteSelectedCellsCommand,
   remarkGFMPlugin,
@@ -117,6 +116,7 @@ export interface EditorHandle {
   insertImage: (src: string) => boolean
   /** 在指定文档位置插入图片;用于粘贴时选区已被浏览器处理掉的场景 */
   insertImageAt: (src: string, pos: number) => { ok: boolean; next: number }
+  refreshImageUrls?: () => void
   getSelection: () => { text: string; from: number; to: number }
   rewrite?: RewriteEditor
   revealSource: (source: AiSource, lineContext?: string) => CitationMatch
@@ -217,6 +217,7 @@ export async function createEditor(
   // 保存时尽量不改写用户原有的书写风格:
   // 1) 列表符号沿用更常见的 "-",而不是 remark-stringify 默认的 "*"
   crepe.editor.config((ctx) => {
+    ctx.set(remarkMarker.options.key, { list: false })
     ctx.set(remarkStringifyOptionsCtx, {
       ...ctx.get(remarkStringifyOptionsCtx),
       bullet: '-'
@@ -238,54 +239,6 @@ export async function createEditor(
   })
 
   crepe.editor.config((ctx) => {
-    // remark 将缺省图片标题解析成 null。ProseMirror 的字符串校验会拒绝它，
-    // 使整张图片在载入时消失。保留校验，在解析边界补齐缺省值。
-    const inlineImage = ctx.get(imageSchema.key)
-    ctx.set(imageSchema.key, innerCtx => {
-      const base = inlineImage(innerCtx)
-      return {
-        ...base,
-        parseMarkdown: {
-          ...base.parseMarkdown,
-          runner: (state, node, type) => base.parseMarkdown.runner(state, {
-            ...node, title: node.title ?? '', alt: node.alt ?? ''
-          }, type)
-        }
-      }
-    })
-    const blockImage = ctx.get(imageBlockSchema.key)
-    ctx.set(imageBlockSchema.key, innerCtx => {
-      const base = blockImage(innerCtx)
-      return {
-        ...base,
-        attrs: { ...base.attrs, alt: { default: '', validate: 'string' } },
-        parseMarkdown: {
-          ...base.parseMarkdown,
-          runner: (state, node, type) => {
-            // Crepe 将数字替代文本用作图片缩放比例，普通替代文本需单独保留。
-            const alt = String(node.alt ?? '')
-            const ratio = Number(alt)
-            state.addNode(type, {
-              src: node.url, caption: node.title ?? '', alt,
-              ratio: Number.isFinite(ratio) && ratio > 0 ? ratio : 1
-            })
-          }
-        },
-        toMarkdown: {
-          ...base.toMarkdown,
-          runner: (state, node) => {
-            const { src, caption, alt, ratio } = node.attrs
-            const numeric = Number(alt)
-            const descriptive = alt && !(Number.isFinite(numeric) && numeric > 0)
-            const text = descriptive || (numeric || 1) === ratio ? alt : Number(ratio).toFixed(2)
-            state.openNode('paragraph')
-            state.addNode('image', undefined, undefined, { url: src, title: caption, alt: text })
-            state.closeNode()
-          }
-        }
-      }
-    })
-
     // 新表默认无显式对齐（D4）。将 alignment 默认值改为 null，避免被写成 :- 。
     const originalCell = ctx.get(tableCellSchema.key)
     const originalHeader = ctx.get(tableHeaderSchema.key)
@@ -377,6 +330,7 @@ export async function createEditor(
 
   const ctx: Ctx = crepe.editor.action((c) => c)
   const view = ctx.get(editorViewCtx)
+  const imageBlockView = view.props.nodeViews?.['image-block']
 
   // P-2：Crepe 工具栏的删除/对齐按钮在 pointerdown 时动态从 commandsCtx 取命令,
   // 这里把两个命令替换为共享事务层,使右键、Crepe 工具栏与原生菜单规则一致。
@@ -522,6 +476,11 @@ export async function createEditor(
       originalTables = extractTableBlocks(markdown)
       tableCacheInput = null
       crepe.editor.action(replaceAll(markdown))
+    },
+
+    refreshImageUrls: () => {
+      if (mode !== 'markdown' || !imageBlockView || !view.dom.querySelector('.milkdown-image-block, .milkdown-image-inline')) return
+      view.setProps({ nodeViews: { ...view.props.nodeViews, 'image-block': (...args) => imageBlockView(...args) } })
     },
 
     onChange: (handler) => {

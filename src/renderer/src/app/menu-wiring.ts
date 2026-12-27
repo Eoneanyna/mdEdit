@@ -32,6 +32,10 @@ export interface MenuHandlers {
   preferences: UpdaterPreferencesSnapshot
 }
 
+export function isMenuBlocked(): boolean {
+  return !!document.querySelector('#history-dialog[open], #source-dialog[open]')
+}
+
 export function wireMenu(handlers: MenuHandlers): void {
   const map: Record<MenuChannel, () => void> = {
     'menu:file-new': () => handlers.newDocument('markdown'),
@@ -69,7 +73,7 @@ export function wireMenu(handlers: MenuHandlers): void {
   for (const [channel, handler] of Object.entries(map)) {
     window.api.onMenu(channel as MenuChannel, () => {
       // 原生菜单快捷键会绕过 HTML 对话框的焦点约束。
-      if (document.querySelector('#history-dialog[open], #source-dialog[open]')) return
+      if (isMenuBlocked()) return
       handler()
     })
   }

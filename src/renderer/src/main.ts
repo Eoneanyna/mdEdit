@@ -9,6 +9,7 @@ import { createSearchBar } from './search/search-bar'
 import { showOpenWithMenu } from './sidebar/open-with'
 import { FileTree } from './sidebar/tree'
 import { DocumentState } from './state/document'
+import { dirName } from './utils/path'
 import { createAiPanelWiring } from './app/ai-panel-wiring'
 import { createAutoSave } from './app/auto-save'
 import { APP_SHELL_HTML, el, requireRoot } from './app/dom'
@@ -165,8 +166,14 @@ async function bootstrap(): Promise<void> {
   bind.treeActions = treeActions
   bind.autoSave = autoSave
 
+  let imageDirectory: string | null = null
   // 文档状态驱动标题栏、状态栏与大纲标题
   doc.subscribe((snapshot) => {
+    const directory = snapshot.path ? dirName(snapshot.path) ?? '' : null
+    if (editor.getMode() === 'markdown' && directory !== imageDirectory) {
+      imageDirectory = directory
+      editor.refreshImageUrls?.()
+    }
     syncTableMenuState()
     status.updateDocument(snapshot, doc.kind === 'text')
     outlineDocEl.textContent = snapshot.name
@@ -175,18 +182,22 @@ async function bootstrap(): Promise<void> {
     tabs.syncCurrent()
   })
 
+  function canAlignTable(): boolean {
+    const view = editor.getView?.()
+    return !!view && document.hasFocus() && view.hasFocus() && isInTable(view.state)
+  }
+
   /** 原生「编辑 → 表格」菜单的可用状态：.txt 纯文本时全部置灰，对齐项仅在表格内可用 */
   function syncTableMenuState(): void {
     const markdown = doc.kind !== 'text' && editor.getMode() === 'markdown'
-    let inTable = false
-    if (markdown) {
-      const view = editor.getView?.() ?? null
-      inTable = view ? isInTable(view.state) : false
-    }
-    window.api.setTableMenuState({ markdown, inTable })
+    window.api.setTableMenuState({ markdown, inTable: markdown && canAlignTable() })
   }
 
-  editor.onTableMenuStateChange(() => syncTableMenuState())
+  editor.onTableMenuStateChange(syncTableMenuState)
+  editorPane.addEventListener('focusin', syncTableMenuState)
+  editorPane.addEventListener('focusout', syncTableMenuState)
+  window.addEventListener('focus', syncTableMenuState)
+  window.addEventListener('blur', syncTableMenuState)
 
   renderCount()
   editor.onChange(renderCount)
@@ -322,8 +333,7 @@ async function bootstrap(): Promise<void> {
         notify('纯文本模式不支持表格')
         return
       }
-      const changed = editor.alignTable(alignment)
-      if (!changed) {
+      if (!canAlignTable() || !editor.alignTable(alignment)) {
         syncTableMenuState()
         return
       }

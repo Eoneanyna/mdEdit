@@ -102,12 +102,12 @@ export class DocumentState {
     }
   }
 
-  /**
-   * 切回某个标签时恢复路径、模式与磁盘基线。
-   * 编辑器内容由调用方先 setMarkdown,这里只恢复「脏标记怎么算」的依据。
-   */
-  restoreState(state: DocumentInternalState): void {
+  restoreState(state: DocumentInternalState, markdown?: string): void {
     this.#path = state.path
+    if (markdown !== undefined) {
+      this.editor.setMode(state.kind)
+      this.editor.setMarkdown(markdown)
+    }
     this.#name = state.name
     this.#kind = state.kind
     this.#rawContent = state.rawContent
@@ -120,10 +120,10 @@ export class DocumentState {
   /** 载入一个已读取的文件 */
   open(doc: OpenedDocument): void {
     const kind: EditableKind = doc.kind === 'text' ? 'text' : 'markdown'
+    this.#path = doc.path
     this.editor.setMode(kind)
     this.editor.setMarkdown(doc.content)
     this.#kind = kind
-    this.#path = doc.path
     this.#name = doc.name
     this.#rawContent = doc.content
     this.#detached = false
@@ -134,10 +134,10 @@ export class DocumentState {
 
   /** 新建空白文档 */
   reset(template = '', kind: EditableKind = 'markdown'): void {
+    this.#path = null
     this.editor.setMode(kind)
     this.editor.setMarkdown(template)
     this.#kind = kind
-    this.#path = null
     this.#name = kind === 'text' ? UNTITLED_TEXT : UNTITLED
     this.#rawContent = template
     this.#detached = false

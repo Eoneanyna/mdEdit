@@ -9,6 +9,7 @@ import type { DocumentState } from '../state/document'
 import { baseName } from '../utils/path'
 import type { FileActions } from './file-actions'
 import type { FileTreeActions } from './file-tree-actions'
+import { isMenuBlocked } from './menu-wiring'
 import type { TabManager } from './tab-manager'
 
 export interface AppEventsOptions {
@@ -56,7 +57,9 @@ export function wireAppEvents(options: AppEventsOptions): void {
     }
   })().catch(() => notify('打开文件失败')))
 
-  window.api.onOpenRecent((filePath) => void files.openPath(filePath))
+  window.api.onOpenRecent((filePath) => {
+    if (!isMenuBlocked()) void files.openPath(filePath)
+  })
 }
 
 /**

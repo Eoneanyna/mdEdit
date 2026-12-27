@@ -21,6 +21,8 @@
     'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   --font-prose: var(--font-ui);
   --font-mono: 'Cascadia Code', Consolas, 'SF Mono', Menlo, monospace;
+  --font-size-small: 13px;
+  --notice-padding: 7px 14px;
   --text-size: 16px;
   --measure: 812px;
   --sidebar-width: 248px;
