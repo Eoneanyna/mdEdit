@@ -4,6 +4,7 @@
  */
 
 import { createAiPanel } from '../ai/ai-panel'
+import { createRewritePanel } from '../ai/rewrite-panel'
 import { documentHash } from '../editor/citation'
 import type { EditorHandle } from '../editor/editor'
 import type { DocumentState } from '../state/document'
@@ -11,7 +12,7 @@ import { el } from './dom'
 import type { TabManager } from './tab-manager'
 
 export interface AiPanelWiring {
-  toggle: (force?: boolean) => void
+  toggle: (force?: boolean, page?: 'chat' | 'rewrite') => void
   panel: ReturnType<typeof createAiPanel>
 }
 
@@ -64,11 +65,32 @@ export function createAiPanelWiring(
 
   const drawer = document.querySelector<HTMLElement>('#ai-drawer')
   const close = document.querySelector<HTMLButtonElement>('#ai-drawer-close')
+  const rewriteContainer = document.getElementById('rewrite-panel')
+  const rewrite = rewriteContainer && options.tabs && createRewritePanel(rewriteContainer, editor, doc, options.tabs, () => {
+    toggle(true, 'chat')
+    if (el('#ai-config-body').hidden) el('#ai-config-toggle').click()
+    el('#ai-provider').focus()
+  }, notify)
   let open = false
-  const toggle = (force?: boolean): void => {
+  let editing = false
+  const toggle = (force?: boolean, page: 'chat' | 'rewrite' = 'chat'): void => {
     open = force === undefined ? !open : force
     drawer?.classList.toggle('is-open', open)
+    if (drawer) drawer.inert = !open
+    document.getElementById('btn-ai')?.setAttribute('aria-expanded', String(open))
+    const next = open && !!rewrite && page === 'rewrite'
+    if (editing && !next) rewrite?.close()
+    if (rewriteContainer) rewriteContainer.hidden = !next
+    el('#ai-panel').hidden = next
+    document.getElementById('ai-chat')?.setAttribute('aria-pressed', String(!next))
+    document.getElementById('ai-rewrite')?.setAttribute('aria-pressed', String(next))
+    if (next && !editing) void rewrite?.open()
+    else if (open && !next) document.getElementById('ai-question')?.focus()
+    else if (!open) editor.focus()
+    editing = next
   }
+  document.getElementById('ai-chat')?.addEventListener('click', () => toggle(true, 'chat'))
+  document.getElementById('ai-rewrite')?.addEventListener('click', () => toggle(true, 'rewrite'))
   close?.addEventListener('click', () => toggle(false))
 
   return { toggle, panel }

@@ -11,9 +11,16 @@ export interface MenuHandlers {
   openFolder: () => void
   save: () => void
   saveAs: () => void
+  history: () => void
+  previewLink: () => void
   exportAs: (target: 'text' | 'markdown') => void
   toggleOutline: () => void
+  toggleSidebar: () => void
+  toggleFocus: () => void
+  quickOpen: () => void
+  searchWorkspace: () => void
   toggleAi: () => void
+  rewrite: () => void
   openFind: () => void
   checkUpdates: () => void
   setAutoCheckUpdate: (enabled: boolean) => void
@@ -25,6 +32,10 @@ export interface MenuHandlers {
   preferences: UpdaterPreferencesSnapshot
 }
 
+export function isMenuBlocked(): boolean {
+  return !!document.querySelector('#history-dialog[open], #source-dialog[open]')
+}
+
 export function wireMenu(handlers: MenuHandlers): void {
   const map: Record<MenuChannel, () => void> = {
     'menu:file-new': () => handlers.newDocument('markdown'),
@@ -33,10 +44,17 @@ export function wireMenu(handlers: MenuHandlers): void {
     'menu:folder-open': () => handlers.openFolder(),
     'menu:file-save': () => handlers.save(),
     'menu:file-save-as': () => handlers.saveAs(),
+    'menu:history': handlers.history,
+    'menu:preview-link': handlers.previewLink,
     'menu:export-text': () => handlers.exportAs('text'),
     'menu:export-markdown': () => handlers.exportAs('markdown'),
     'menu:toggle-outline': () => handlers.toggleOutline(),
+    'menu:toggle-sidebar': handlers.toggleSidebar,
+    'menu:toggle-focus': handlers.toggleFocus,
+    'menu:quick-open': handlers.quickOpen,
+    'menu:workspace-search': handlers.searchWorkspace,
     'menu:ai-toggle': () => handlers.toggleAi(),
+    'menu:ai-rewrite': () => handlers.rewrite(),
     'menu:find': () => handlers.openFind(),
     'menu:check-update': () => handlers.checkUpdates(),
     'menu:update-auto-check': () =>
@@ -53,6 +71,10 @@ export function wireMenu(handlers: MenuHandlers): void {
   }
 
   for (const [channel, handler] of Object.entries(map)) {
-    window.api.onMenu(channel as MenuChannel, handler)
+    window.api.onMenu(channel as MenuChannel, () => {
+      // 原生菜单快捷键会绕过 HTML 对话框的焦点约束。
+      if (isMenuBlocked()) return
+      handler()
+    })
   }
 }

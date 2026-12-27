@@ -113,14 +113,16 @@ export class Outline {
       const level = levels[index]!
       const text = heading.textContent?.trim() ?? ''
 
-      const row = document.createElement('div')
+      const row = document.createElement('button')
+      row.type = 'button'
       row.className = `outline__item outline__item--h${level}`
       row.style.paddingLeft = `${10 + (level - baseLevel) * 14}px`
       row.textContent = text || '(空标题)'
       row.title = canDrag ? `${text}\n拖动可连同下级标题与正文一起移动` : text
 
       row.addEventListener('click', () => {
-        heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        heading.scrollIntoView({ behavior: reduce ? 'instant' : 'smooth', block: 'start' })
         this.#setActive(row)
         // 平滑滚动期间会连续触发 scroll,若不抑制会把高亮改回去
         this.#suppressUntil = Date.now() + 700
@@ -250,7 +252,9 @@ export class Outline {
   #setActive(row: HTMLElement): void {
     if (this.#activeRow === row) return
     this.#activeRow?.classList.remove('is-active')
+    this.#activeRow?.removeAttribute('aria-current')
     row.classList.add('is-active')
+    row.setAttribute('aria-current', 'location')
     this.#activeRow = row
   }
 

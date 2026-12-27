@@ -6,6 +6,7 @@
 import type { DocumentSnapshot } from '../state/document'
 import type { EditorHandle } from '../editor/editor'
 import { countText } from '../state/word-count'
+import { baseName, dirName } from '../utils/path'
 import { el } from './dom'
 
 export interface StatusBar {
@@ -19,6 +20,10 @@ export function createStatusBar(editor: EditorHandle): StatusBar {
   const countEl = el('#status-count')
   const pathEl = el('#status-path')
   const modeEl = el('#status-mode')
+  const saveState = el('#save-state')
+  const saveLabel = el('#save-label')
+  const name = el('#current-name')
+  const source = el('#btn-source')
 
   let hintTimer: number | undefined
   const notify = (message: string): void => {
@@ -39,7 +44,14 @@ export function createStatusBar(editor: EditorHandle): StatusBar {
   }
 
   const updateDocument = (snapshot: DocumentSnapshot, plainText: boolean): void => {
-    pathEl.textContent = `${snapshot.dirty ? '● ' : ''}${snapshot.path ?? snapshot.name}`
+    const folder = snapshot.path && dirName(snapshot.path)
+    pathEl.textContent = folder ? baseName(folder) + ' / ' + snapshot.name : snapshot.name
+    pathEl.title = snapshot.path ?? snapshot.name
+    name.textContent = snapshot.name
+    saveState.classList.toggle('is-dirty', snapshot.dirty)
+    saveState.classList.toggle('is-new', !snapshot.path)
+    saveLabel.textContent = snapshot.dirty ? '未保存' : snapshot.path ? '已保存' : '另存为'
+    source.hidden = plainText
     modeEl.hidden = !plainText
     modeEl.textContent = plainText ? '纯文本' : ''
   }

@@ -1,38 +1,60 @@
-/* 底部状态栏与纯文本模式标记。 */
-
 .status {
   height: var(--status-height);
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 14px;
-  background: var(--bg-subtle);
+  gap: 14px;
+  padding: 0 16px 0 10px;
+  background: var(--bg);
   border-top: 1px solid var(--border);
   color: var(--fg-muted);
   font-size: 12px;
-  font-family: var(--font-mono);
   user-select: none;
-}
-
-.status > :first-child {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.status__hint {
-  color: var(--accent);
-  flex-shrink: 0;
+.status button:not([hidden]) {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  flex: none;
+  font: inherit;
+  padding: 5px 7px;
+  border-radius: 5px;
 }
-
-.status__mode {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--fg-muted);
-  font-size: 11px;
+.status button:hover { background: var(--bg-hover); color: var(--fg); }
+#status-count { font-variant-numeric: tabular-nums; }
+#status-path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
 }
+#save-state .ui-icon { color: var(--accent); }
+#save-state.is-dirty { color: var(--warn); }
+#save-state.is-dirty .ui-icon, #save-state.is-new .ui-icon { display: none; }
+#save-state.is-dirty::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.status__hint:not(:empty) {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--status-height) + 14px);
+  transform: translateX(-50%);
+  max-width: 92%;
+  padding: 7px 14px;
+  line-height: 1.55;
+  border-radius: 8px;
+  background: var(--fg);
+  color: var(--bg);
+  box-shadow: var(--shadow);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  z-index: 40;
+}
+.is-focused .status { border-color: transparent; }
+.is-focused #status-path { visibility: hidden; }

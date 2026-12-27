@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { delay, launchApp, makeWorkspace, type AppHarness, type PageHooks } from './helpers'
+import { launchApp, makeWorkspace, type AppHarness, type PageHooks } from './helpers'
 
 /**
  * 零差异 fixture:与单元测试的「完整文档」用例一致,
@@ -50,12 +50,6 @@ test('打开→直接保存零改动(核心卖点)', async () => {
   expect(readFileSync(file, 'utf-8')).toBe(ZERO_DIFF_FIXTURE)
 })
 
-/**
- * 关窗行为拆成两个用例,各自使用独立实例。
- * 原因:拦截时弹出的是原生模态框,脚本无法关掉它;而 GTK 下模态框会阻止
- * 后续对父窗口的 close(),Windows 则不会。若在同一实例里先测拦截再测放行,
- * 那个敞着的对话框会让「保存后可关闭」在 Linux 上必然超时。
- */
 test('编辑后标题出现 ● 标记,未保存时关窗被拦截', async () => {
   const { win, app } = harness!
   const file = join(makeWorkspace({ '草稿.md': '原文\n' }), '草稿.md')
@@ -72,10 +66,17 @@ test('编辑后标题出现 ● 标记,未保存时关窗被拦截', async () =>
     .poll(async () => (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getTitle() ?? '')))
     .toContain('●')
 
-  // 关闭被拦下,窗口不销毁。此后实例里留着一个脚本关不掉的原生对话框,
-  // 故本用例到此为止,由 afterEach 强杀进程收尾。
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
-  await delay(1000)
+  // 拦截真实的关窗事件，记录提示并模拟点击取消，避免原生弹窗抢占桌面。
+  const buttons = await app.evaluate(({ BrowserWindow, dialog }) => new Promise<string[]>(resolve => {
+    Object.assign(dialog, {
+      showMessageBox: async (_owner: unknown, options: Electron.MessageBoxOptions) => {
+        resolve(options.buttons ?? [])
+        return { response: options.cancelId, checkboxChecked: false }
+      }
+    })
+    BrowserWindow.getAllWindows()[0].close()
+  }))
+  expect(buttons).toEqual(['保存', '不保存', '取消'])
   const afterIntercept = await app.evaluate(({ BrowserWindow }) => ({
     count: BrowserWindow.getAllWindows().length,
     destroyed: BrowserWindow.getAllWindows()[0]?.isDestroyed() ?? null

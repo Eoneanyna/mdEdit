@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# 同一个 PR 有新提交时释放旧任务占用的运行器。主分支的推送仍逐次验证。
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   rag-tests:
     runs-on: ubuntu-latest
@@ -50,11 +58,24 @@ jobs:
       - name: Standalone retrieval smoke
         run: node scripts/test-rag-bundle.cjs
 
-      # e2e 启动真实 Electron 窗口:Linux 无显示,需 Xvfb;Windows/macOS runner 自带会话
+      # 测试使用隐藏的 Electron 窗口。Linux 仍需 Xvfb 提供显示服务。
       - name: E2E tests (Linux via Xvfb)
+        id: e2e-linux
         if: matrix.os == 'ubuntu-latest'
         run: xvfb-run -a npm run test:e2e
 
       - name: E2E tests
+        id: e2e-desktop
         if: matrix.os != 'ubuntu-latest'
         run: npm run test:e2e
+
+      - name: Upload E2E failure context
+        if: failure() && (steps.e2e-linux.outcome == 'failure' || steps.e2e-desktop.outcome == 'failure')
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-failures-${{ matrix.os }}-${{ github.run_attempt }}
+          path: |
+            test-results/**/error-context.md
+            test-results/**/failure.png
+          if-no-files-found: ignore
+          retention-days: 7

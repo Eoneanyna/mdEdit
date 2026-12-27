@@ -39,6 +39,17 @@ function subscribe<A extends unknown[]>(
 }
 
 const api: RendererApi = {
+  history: {
+    overview: () => ipcRenderer.invoke('history:overview'),
+    list: scope => ipcRenderer.invoke('history:list', scope),
+    preview: id => ipcRenderer.invoke('history:preview', id),
+    restore: id => ipcRenderer.invoke('history:restore', id),
+    checkpoint: (tab, draft) => ipcRenderer.invoke('history:checkpoint', tab, draft),
+    configure: (scope, policy) => ipcRenderer.invoke('history:configure', scope, policy),
+    clear: scope => ipcRenderer.invoke('history:clear', scope),
+    remove: id => ipcRenderer.invoke('history:remove', id),
+    onWarning: handler => subscribe('history:warning', handler)
+  },
   platform: process.platform as Platform,
 
   // 主进程通过 additionalArguments 透传,未开启时渲染层不会挂载任何内部对?
@@ -58,6 +69,10 @@ const api: RendererApi = {
   readDir: (dirPath: string): Promise<Result<FileEntry[]>> =>
     ipcRenderer.invoke('workspace:read-dir', dirPath),
 
+  searchWorkspace: (request) => ipcRenderer.invoke('workspace:search', request),
+  cancelWorkspaceSearch: () => ipcRenderer.send('workspace:cancel-search'),
+  previewLink: (source, href) => ipcRenderer.invoke('workspace:preview-link', source, href),
+
   chooseFile: (): Promise<string | null> => ipcRenderer.invoke('file:choose'),
 
   chooseSavePath: (defaultName: string): Promise<string | null> =>
@@ -66,8 +81,8 @@ const api: RendererApi = {
   readFile: (filePath: string): Promise<Result<OpenedDocument>> =>
     ipcRenderer.invoke('file:read', filePath),
 
-  writeFile: (filePath: string, content: string): Promise<Result<null>> =>
-    ipcRenderer.invoke('file:write', filePath, content),
+  writeFile: (filePath, content, expectedContent, scope) =>
+    ipcRenderer.invoke('file:write', filePath, content, expectedContent, scope),
 
   saveImage: (documentPath: string, data: Uint8Array, mime: string, stamp?: number) =>
     ipcRenderer.invoke('image:save', documentPath, data, mime, stamp),
@@ -129,8 +144,8 @@ const api: RendererApi = {
   setReadingProgress: (filePath: string, progress: ReadingProgress): Promise<void> =>
     ipcRenderer.invoke('app:set-reading-progress', filePath, progress),
 
-  setDocumentState: (fileName: string | null, dirty: boolean): void => {
-    ipcRenderer.send('window:document-state', fileName, dirty)
+  setDocumentState: (fileName: string | null, dirty: boolean, unsavedNames?: string[]): void => {
+    ipcRenderer.send('window:document-state', fileName, dirty, unsavedNames)
   },
 
   setTableMenuState: (state) => {
@@ -159,6 +174,8 @@ const api: RendererApi = {
   setAiConfig: (config: AiConfig): Promise<void> => ipcRenderer.invoke('ai:set-config', config),
   testAiConnection: (config: AiConfig) => ipcRenderer.invoke('ai:test-connection', config),
   aiQuery: (req: AiQueryRequest): Promise<Result<AiQueryResponse>> => ipcRenderer.invoke('ai:query', req),
+  rewriteSelection: (request) => ipcRenderer.invoke('ai:rewrite', request),
+  cancelRewrite: () => ipcRenderer.invoke('ai:rewrite-cancel'),
   cancelAiQuery: (): Promise<void> => ipcRenderer.invoke('ai:cancel'),
   onAiEvent: (handler: (event: AiQueryEvent) => void): (() => void) => subscribe('ai:event', handler),
   getRagStatus: (): Promise<RagStatus> => ipcRenderer.invoke('ai:rag-status'),

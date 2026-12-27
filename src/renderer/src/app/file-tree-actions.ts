@@ -21,10 +21,9 @@ export interface FileTreeActionsOptions {
   notify: (message: string) => void
   /** 打开一个可编辑文件 */
   openPath: (filePath: string, skipConfirm?: boolean, restoreReading?: boolean) => Promise<void>
-  /** 当前文档被删除时回到空白页 */
-  onDocumentDeleted: () => void
-  /** 当前文档被重命名 */
-  onDocumentRenamed: (newPath: string) => void
+  /** 返回因删除而保留的未保存草稿数量。 */
+  onDocumentDeleted: (path: string) => number
+  onDocumentRenamed: (oldPath: string, newPath: string) => void
   /** 切换工作区后的通知(更新 AI 面板等) */
   onWorkspaceChanged: (dirPath: string) => void
 }
@@ -108,7 +107,7 @@ export function createFileTreeActions(options: FileTreeActionsOptions): FileTree
       return
     }
 
-    options.onDocumentRenamed(result.value)
+    options.onDocumentRenamed(entry.path, result.value)
     await tree.refresh()
     notify(`已重命名为 ${baseName(result.value)}`)
   }
@@ -123,9 +122,9 @@ export function createFileTreeActions(options: FileTreeActionsOptions): FileTree
       return
     }
 
-    options.onDocumentDeleted()
+    const retained = options.onDocumentDeleted(entry.path)
     await tree.refresh()
-    notify(`已将 ${entry.name} 移到回收站`)
+    notify(`已将 ${entry.name} 移到回收站` + (retained ? `，已保留 ${retained} 份本地草稿，请另存` : ''))
   }
 
   function showContextMenu(entry: FileEntry | null, point: { x: number; y: number }): void {

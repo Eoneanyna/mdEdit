@@ -43,6 +43,10 @@ import {
 } from './format-painter'
 import { attachTableContextMenu } from './table-menu'
 import { PlainTextEditor } from './plain-text-editor'
+import {
+  acceptedPassages, applyMarkdownRewrite, markdownPassages, samePassages, selectedBounds,
+  textPassages, textReplacement, type RewriteEditor
+} from './rewrite'
 import { extractTableBlocks, preserveOriginalTables, type TableBlock } from './table-preserve'
 import {
   alignTableColumns,
@@ -112,8 +116,10 @@ export interface EditorHandle {
   insertImage: (src: string) => boolean
   /** 在指定文档位置插入图片;用于粘贴时选区已被浏览器处理掉的场景 */
   insertImageAt: (src: string, pos: number) => { ok: boolean; next: number }
+  refreshImageUrls?: () => void
   getSelection: () => { text: string; from: number; to: number }
-  revealSource: (source: AiSource) => CitationMatch
+  rewrite?: RewriteEditor
+  revealSource: (source: AiSource, lineContext?: string) => CitationMatch
   /** 查找替换 */
   search: EditorSearch
   /** 整篇替换内容,用于切换文件与大纲拖动 */
@@ -171,6 +177,7 @@ export async function createEditor(
   let painterListener: (active: boolean) => void = () => {}
   const tableMenuListeners: Array<(inTable: boolean) => void> = []
   let mode: EditorMode = 'markdown'
+  let revision = 0
   let originalTables: TableBlock[] = extractTableBlocks(defaultValue)
   let tableCacheInput: string | null = null
   let tableCacheOutput = ''
@@ -186,6 +193,7 @@ export async function createEditor(
       [Crepe.Feature.Latex]: false
     },
     featureConfigs: {
+      [Crepe.Feature.BlockEdit]: { blockHandle: { getOffset: () => 5 } },
       // 图片落盘由主进程完成;相对路径在显示前解析成 file:// 地址
       [Crepe.Feature.ImageBlock]: {
         proxyDomURL: (url: string) => proxyImageUrl(url),
@@ -230,9 +238,8 @@ export async function createEditor(
     }))
   })
 
-  // 新表默认无显式对齐（D4）:GFM schema 默认 "left" 会写成 :- ,
-  // 这里把单元格 alignment 的默认值改为 null,并仅在显式设置时输出 text-align。
   crepe.editor.config((ctx) => {
+    // 新表默认无显式对齐（D4）。将 alignment 默认值改为 null，避免被写成 :- 。
     const originalCell = ctx.get(tableCellSchema.key)
     const originalHeader = ctx.get(tableHeaderSchema.key)
     const patchAttrs = (attrs: Record<string, { default?: unknown; getFromDOM?: (dom: HTMLElement) => unknown; setDOMAttr?: (value: unknown, attrs: Record<string, string>) => void }>) => ({
@@ -310,6 +317,7 @@ export async function createEditor(
       key: new PluginKey('MDEDIT_TABLE_MENU_STATE'),
       view: () => ({
         update: (currentView, prevState) => {
+          if (currentView.state.doc !== prevState.doc) revision++
           if (currentView.state.selection === prevState.selection && currentView.state.doc === prevState.doc) return
           const inside = isInTable(currentView.state)
           for (const listener of tableMenuListeners) listener(inside)
@@ -322,6 +330,7 @@ export async function createEditor(
 
   const ctx: Ctx = crepe.editor.action((c) => c)
   const view = ctx.get(editorViewCtx)
+  const imageBlockView = view.props.nodeViews?.['image-block']
 
   // P-2：Crepe 工具栏的删除/对齐按钮在 pointerdown 时动态从 commandsCtx 取命令,
   // 这里把两个命令替换为共享事务层,使右键、Crepe 工具栏与原生菜单规则一致。
@@ -357,6 +366,7 @@ export async function createEditor(
   const plainEditor = new PlainTextEditor({
     onInput: (content) => {
       if (mode !== 'text') return
+      revision++
       for (const handler of changeHandlers) handler(content)
     }
   })
@@ -383,13 +393,34 @@ export async function createEditor(
     return tableCacheOutput
   }
 
+  const rewrite: RewriteEditor = {
+    capture: bounds => {
+      const { from, to } = bounds ?? (mode === 'text' ? plainEditor.getSelection() : selectedBounds(view))
+      const passages = mode === 'text'
+        ? textPassages(plainEditor.getEditingText(), from, to)
+        : markdownPassages(view.state.doc, from, to)
+      return { from, to, passages, revision }
+    },
+    current: snapshot => revision === snapshot.revision,
+    apply: (snapshot, choices) => {
+      if (!rewrite.current(snapshot) || !samePassages(snapshot, rewrite.capture(snapshot))) {
+        throw new Error('原文已变化，请重新比对')
+      }
+      const edits = acceptedPassages(snapshot, choices)
+      if (mode === 'text') plainEditor.applyRewrite(textReplacement(plainEditor.getEditingText(), edits))
+      else applyMarkdownRewrite(view, edits)
+    }
+  }
+
   return {
     getMarkdown,
+    rewrite,
     getText: () => mode === 'text'
       ? plainEditor.getEditingText()
       : (root.querySelector('.ProseMirror')?.textContent ?? ''),
     setMode: (nextMode) => {
       if (nextMode === mode) return
+      revision++
       mode = nextMode
       root.classList.toggle('is-plain-text', mode === 'text')
       if (mode === 'text') plainEditor.syncLayout()
@@ -411,9 +442,9 @@ export async function createEditor(
           const { from, to } = currentView.state.selection
           return { from, to, text: currentView.state.doc.textBetween(from, to, '\n') }
         }),
-    revealSource: source => mode === 'text'
-      ? 'missing'
-      : withView(currentView => revealCitation(currentView, getMarkdown(), source)),
+    revealSource: (source, lineContext) => mode === 'text'
+      ? plainEditor.revealSource(source)
+      : withView(currentView => revealCitation(currentView, getMarkdown(), source, lineContext)),
 
     search: {
       setQuery: (query) => mode === 'text'
@@ -437,6 +468,7 @@ export async function createEditor(
     },
 
     setMarkdown: (markdown) => {
+      revision++
       if (mode === 'text') {
         plainEditor.setContent(markdown)
         return
@@ -446,13 +478,18 @@ export async function createEditor(
       crepe.editor.action(replaceAll(markdown))
     },
 
+    refreshImageUrls: () => {
+      if (mode !== 'markdown' || !imageBlockView || !view.dom.querySelector('.milkdown-image-block, .milkdown-image-inline')) return
+      view.setProps({ nodeViews: { ...view.props.nodeViews, 'image-block': (...args) => imageBlockView(...args) } })
+    },
+
     onChange: (handler) => {
       changeHandlers.push(handler)
     },
 
     focus: () => {
       if (mode === 'text') plainEditor.focus()
-      else root.querySelector<HTMLElement>('.ProseMirror')?.focus()
+      else withView(currentView => currentView.focus())
     },
 
     getCursor: () => mode === 'text'
@@ -465,9 +502,20 @@ export async function createEditor(
         return
       }
       withView(currentView => {
-        const max = currentView.state.doc.content.size
-        const safe = Math.max(0, Math.min(pos, max))
-        const selection = TextSelection.near(currentView.state.doc.resolve(safe))
+        const { doc } = currentView.state
+        let safe = Math.max(0, Math.min(pos, doc.content.size))
+        // 新打开时跳过文首的表格和图片，避免误启用首列操作或用首次输入替换整张图片。
+        // 非零位置来自已有阅读进度，仍允许还原到单元格内。
+        if (safe === 0) {
+          for (let i = 0; i < doc.childCount; i++) {
+            const block = doc.child(i)
+            if (block.type.name !== 'table' && block.type.name !== 'image-block') break
+            safe += block.nodeSize
+          }
+        }
+        const position = doc.resolve(safe)
+        const selection = TextSelection.findFrom(position, 1, true) ?? TextSelection.findFrom(position, -1, true)
+        if (!selection) return
         currentView.dispatch(
           currentView.state.tr.setSelection(selection).setMeta(PROGRAMMATIC_SELECTION, true)
         )

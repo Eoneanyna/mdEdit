@@ -8,7 +8,7 @@ import { kindOf, type OpenedDocument, type ReadingProgress } from '@shared/ipc'
 import type { EditorHandle } from '../editor/editor'
 import type { DocumentInternalState, DocumentState, EditableKind } from '../state/document'
 import { MAX_TABS, TabStore, type TabState } from '../state/tabs'
-import { baseName } from '../utils/path'
+import { baseName, isPathInside } from '../utils/path'
 import { showCloseTabDialog } from '../ui/close-tab-dialog'
 import { restoreReadingProgress, type ReadingProgressTracker } from './reading-progress'
 
@@ -18,6 +18,14 @@ export interface TabSnapshot {
   cursor: number
   ratio: number
   kind: EditableKind
+  /** 后台重读的原文在首次激活时再由编辑器生成规范化基线。 */
+  fromDisk?: boolean
+}
+
+export interface SaveSnapshot {
+  id: string
+  document: DocumentInternalState
+  markdown: string
 }
 
 export interface TabManagerOptions {
@@ -28,6 +36,8 @@ export interface TabManagerOptions {
   progress: ReadingProgressTracker
   notify: (message: string) => void
   save: () => Promise<boolean>
+  scheduleAutoSave?: () => void
+  reportState?: (unsavedNames: string[]) => void
   /** 切换标签后清空查找状态;由宿主接到查找栏 */
   resetSearch?: () => void
   /** 标签激活后刷新状态栏、大纲与字数 */
@@ -44,6 +54,11 @@ export interface TabManager {
   previous: () => Promise<void>
   /** 保存、改名或外部变更后同步当前标签 */
   syncCurrent: () => void
+  saveSnapshot: (id?: string) => SaveSnapshot | null
+  commitSave: (saved: SaveSnapshot, target: string, content: string) => boolean
+  renamePath: (oldPath: string, newPath: string) => void
+  deletePath: (path: string) => number
+  keepLocalCopy: (filePath: string) => void
   /** 新建文档:先保存当前标签快照,再追加一个空白标签 */
   addBlank: (kind: EditableKind) => void
   tabs: () => readonly TabState[]
@@ -56,6 +71,12 @@ export interface TabManager {
 
 function editableKindOf(name: string): EditableKind {
   return kindOf(name) === 'text' ? 'text' : 'markdown'
+}
+
+function affected(path: string, entry: string): boolean {
+  // Windows 可忽略大小写，POSIX 下同名不同大小写的文件必须分别处理。
+  if (entry.includes('\\')) return isPathInside(entry, path)
+  return path === entry || path.startsWith(entry + '/')
 }
 
 export function createTabManager(options: TabManagerOptions): TabManager {
@@ -85,52 +106,65 @@ export function createTabManager(options: TabManagerOptions): TabManager {
   }
 
   function capture(): void {
+    // 初始语法帮助及最后一个标签关闭后的空白页也能输入。切换前同步
+    // 读取编辑器，防止延迟的内容变化事件晚于打开文件操作。
+    const markdown = editor.getMarkdown()
+    const state = doc.exportState()
+    const dirty = !!state.detached || markdown !== state.baseline
+    if (!store.activeId && dirty) store.add({ path: doc.path, name: doc.name, dirty })
     const id = store.activeId
     if (!id) return
     const existing = snapshots.get(id)
     // 切标签瞬间浏览器可能已把滚动位置归零;保留离开前记录过的比例
     const ratio = currentRatio() || existing?.ratio || 0
     snapshots.set(id, {
-      document: doc.exportState(),
-      markdown: editor.getMarkdown(),
+      document: state,
+      markdown,
       cursor: editor.getCursor(),
       ratio,
       kind: editor.getMode()
     })
-    store.update(id, { dirty: doc.dirty, name: doc.name, path: doc.path })
+    store.update(id, { dirty, name: doc.name, path: doc.path })
+    if (doc.path && dirty) options.scheduleAutoSave?.()
   }
 
   function render(): void {
+    options.reportState?.(store.tabs.filter(tab => tab.dirty).map(tab => tab.name))
     bar.replaceChildren(...store.tabs.map(tab => {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'tab' + (tab.id === store.activeId ? ' is-active' : '')
-      button.dataset.tabId = tab.id
-      button.title = tab.path ?? tab.name
-      button.setAttribute('role', 'tab')
-      button.setAttribute('aria-selected', String(tab.id === store.activeId))
-
-      const label = document.createElement('span')
+      const item = document.createElement('div')
+      item.className = 'tab' + (tab.id === store.activeId ? ' is-active' : '')
+      item.dataset.tabId = tab.id
+      item.title = tab.path ?? tab.name
+      const label = document.createElement('button')
+      label.type = 'button'
       label.className = 'tab__label'
+      label.setAttribute('role', 'tab')
+      label.setAttribute('aria-selected', String(tab.id === store.activeId))
       label.textContent = (tab.dirty ? '● ' : '') + tab.name
-      const close = document.createElement('span')
+      label.addEventListener('keydown', event => {
+        if (event.key !== 'Delete') return
+        event.preventDefault()
+        void closeTab(tab.id)
+      })
+      const close = document.createElement('button')
+      close.type = 'button'
       close.className = 'tab__close'
       close.dataset.closeTab = tab.id
       close.textContent = '×'
-      close.setAttribute('role', 'button')
       close.setAttribute('aria-label', `关闭 ${tab.name}`)
-      button.append(label, close)
+      item.append(label, close)
 
-      button.addEventListener('click', event => {
-        const target = event.target as HTMLElement
-        if (target.dataset.closeTab) void closeTab(target.dataset.closeTab)
+      item.addEventListener('click', event => {
+        if (event.target === close) void closeTab(tab.id)
         else void activateTab(tab.id)
       })
-      button.addEventListener('auxclick', event => {
+      item.addEventListener('auxclick', event => {
         if (event.button === 1) { event.preventDefault(); void closeTab(tab.id) }
       })
-      return button
+      return item
     }))
+    const active = bar.querySelector<HTMLElement>('.tab.is-active')
+    active?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }
 
   /** 把当前所有标签路径同步给主进程监听,任一文件变动都能定位到对应标签 */
@@ -139,10 +173,12 @@ export function createTabManager(options: TabManagerOptions): TabManager {
   }
 
   function apply(snapshot: TabSnapshot): void {
-    editor.setMode(snapshot.kind)
-    editor.setMarkdown(snapshot.markdown)
-    // 先让编辑器载入内容,再恢复基线;否则脏标记会按旧内容计算
-    doc.restoreState(snapshot.document)
+    const { path, name, rawContent, kind } = snapshot.document
+    if (snapshot.fromDisk && path) {
+      doc.open({ path, name, content: rawContent, kind })
+    } else {
+      doc.restoreState(snapshot.document, snapshot.markdown)
+    }
     editor.setCursor(snapshot.cursor)
     restoreRatio(snapshot.ratio)
   }
@@ -204,17 +240,21 @@ export function createTabManager(options: TabManagerOptions): TabManager {
         const snapshot = snapshots.get(next.id)
         if (snapshot) apply(snapshot)
         resetSearch()
-        syncWatch()
         options.afterActivate()
       } finally {
         switching = false
       }
     } else if (!next) {
-      doc.reset('', 'markdown')
+      switching = true
+      try {
+        doc.reset('', 'markdown')
+      } finally {
+        switching = false
+      }
       resetSearch()
-      syncWatch()
       options.afterActivate()
     }
+    syncWatch()
     render()
     return true
   }
@@ -235,12 +275,19 @@ export function createTabManager(options: TabManagerOptions): TabManager {
       return true
     }
     const opened: OpenedDocument = result.value
+    const alreadyOpened = store.findPath(opened.path)
+    if (alreadyOpened) {
+      await activateTab(alreadyOpened.id)
+      return true
+    }
     progress.remember()
     capture()
     const tab = store.add({ path: opened.path, name: opened.name })
     if (!tab) return true
     const kind = editableKindOf(opened.name)
     doc.open(opened)
+    editor.setCursor(0)
+    editorPane.scrollTop = 0
     snapshots.set(tab.id, {
       document: doc.exportState(),
       markdown: opened.content,
@@ -255,7 +302,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
     options.afterActivate()
     if (restoreReading) {
       const saved: ReadingProgress | null = await window.api.getReadingProgress(opened.path)
-      if (saved) restoreReadingProgress(editor, editorPane, saved)
+      if (saved && store.activeId === tab.id) restoreReadingProgress(editor, editorPane, saved)
     }
     editor.focus()
     notify(`已打开 ${opened.name}`)
@@ -275,17 +322,106 @@ export function createTabManager(options: TabManagerOptions): TabManager {
   }
 
   function syncCurrent(): void {
+    if (switching) return
+    if (!store.activeId && doc.dirty) capture()
     const id = store.activeId
-    if (!id) return
-    store.update(id, { dirty: doc.dirty, name: doc.name, path: doc.path })
-    const snapshot = snapshots.get(id)
-    if (snapshot) {
-      snapshot.document = doc.exportState()
-      snapshot.markdown = editor.getMarkdown()
-      snapshot.kind = editor.getMode()
-      snapshot.cursor = editor.getCursor()
-    }
+    if (id) store.update(id, { dirty: doc.dirty, name: doc.name, path: doc.path })
     render()
+  }
+
+  /** 写盘时固定标签和编辑版本，回执到达时可能已切到另一篇。 */
+  function saveSnapshot(id?: string): SaveSnapshot | null {
+    if (!id && !store.activeId) {
+      store.add({ path: doc.path, name: doc.name, dirty: doc.dirty })
+      capture()
+      render()
+    }
+    const key = id ?? store.activeId
+    if (!key) return null
+    if (key === store.activeId) return { id: key, document: doc.exportState(), markdown: editor.getMarkdown() }
+    const snapshot = snapshots.get(key)
+    return snapshot ? { id: key, document: { ...snapshot.document }, markdown: snapshot.markdown } : null
+  }
+
+  function commitSave(saved: SaveSnapshot, target: string, content: string): boolean {
+    const tab = store.tabs.find(item => item.id === saved.id)
+    if (!tab || tab.path !== saved.document.path) return false
+    const name = baseName(target)
+    const kind = editableKindOf(name)
+    if (tab.id === store.activeId) {
+      doc.markSaved(target, name, content, kind, saved.markdown)
+      store.update(tab.id, { path: target, name, dirty: doc.dirty })
+      if (kind !== saved.document.kind) options.afterActivate()
+    } else {
+      const snapshot = snapshots.get(tab.id)
+      if (!snapshot) return false
+      const dirty = snapshot.markdown !== saved.markdown
+      if (!dirty && snapshot.kind !== kind) {
+        snapshot.kind = kind
+        snapshot.fromDisk = true
+      }
+      snapshot.document = { path: target, name, kind: snapshot.kind, rawContent: content, baseline: saved.markdown }
+      store.update(tab.id, { path: target, name, dirty })
+    }
+    if (saved.document.path !== target) syncWatch()
+    render()
+    return !tab.dirty
+  }
+
+  function renamePath(oldPath: string, newPath: string): void {
+    for (const tab of store.tabs) {
+      if (!tab.path || !affected(tab.path, oldPath)) continue
+      const path = newPath + tab.path.slice(oldPath.length)
+      const name = baseName(path)
+      if (tab.id === store.activeId) {
+        doc.renamed(path, name)
+        options.afterActivate()
+      } else {
+        const snapshot = snapshots.get(tab.id)!
+        const kind = editableKindOf(name)
+        if (!tab.dirty && kind !== snapshot.kind) {
+          snapshot.kind = kind
+          snapshot.fromDisk = true
+        }
+        Object.assign(snapshot.document, { path, name, kind: snapshot.kind })
+      }
+      store.update(tab.id, { path, name })
+    }
+    syncWatch()
+    render()
+  }
+
+  function detach(tab: TabState): void {
+    const name = tab.name.replace(/(\.[^.]+)?$/, '（本地草稿）$1')
+    const patch = { path: null, name, detached: true }
+    if (tab.id === store.activeId) doc.restoreState({ ...doc.exportState(), ...patch })
+    else Object.assign(snapshots.get(tab.id)!.document, patch)
+    store.update(tab.id, { path: null, name, dirty: true })
+  }
+
+  function deletePath(path: string): number {
+    let kept = 0
+    for (const tab of [...store.tabs]) {
+      if (!tab.path || !affected(tab.path, path)) continue
+      if (tab.id === store.activeId ? doc.dirty : tab.dirty) {
+        detach(tab)
+        kept++
+      } else {
+        void closeTab(tab.id)
+      }
+    }
+    syncWatch()
+    render()
+    return kept
+  }
+
+  function keepLocalCopy(filePath: string): void {
+    const tab = store.findPath(filePath)
+    if (!tab) return
+    detach(tab)
+    syncWatch()
+    render()
+    notify(`「${baseName(filePath)}」已在外部更改，本地草稿请另存。重新打开原文件可查看磁盘版本。`)
   }
 
   /** 新建:先保存当前标签快照,再追加空白标签并清空编辑器 */
@@ -310,16 +446,18 @@ export function createTabManager(options: TabManagerOptions): TabManager {
 
   async function closeAllForWindow(): Promise<boolean> {
     // 关窗拦截:逐个处理脏标签,但不移除标签本身(窗口马上要关)
+    syncCurrent()
     const original = store.activeId
     try {
       for (const tab of [...store.tabs]) {
+        if (!tab.dirty) continue
         if (tab.id !== store.activeId) await activateTab(tab.id)
         if (!doc.dirty) continue
         // 关窗没有「放弃」选项:保存成功才继续,取消或失败都中止关闭
         const ok = await options.save()
         if (!ok) return false
       }
-      return true
+      return !doc.dirty && !store.tabs.some(tab => tab.dirty)
     } finally {
       if (original && original !== store.activeId) await activateTab(original)
     }
@@ -329,26 +467,32 @@ export function createTabManager(options: TabManagerOptions): TabManager {
   async function reload(filePath: string): Promise<void> {
     const tab = store.findPath(filePath)
     if (!tab) return
-    const wasActive = tab.id === store.activeId
+    const dirty = (): boolean => tab.id === store.activeId ? doc.dirty : tab.dirty
+    if (dirty()) return keepLocalCopy(filePath)
     const result = await window.api.readFile(filePath)
+    if (store.findPath(filePath) !== tab) return
+    if (dirty()) return keepLocalCopy(filePath)
     if (!result.ok) { notify(`重新载入失败:${result.error}`); return }
+    const active = tab.id === store.activeId
     const kind = editableKindOf(result.value.name)
     const snapshot: TabSnapshot = {
       document: { path: result.value.path, name: result.value.name, kind, rawContent: result.value.content, baseline: result.value.content },
       markdown: result.value.content,
       cursor: 0,
-      ratio: wasActive ? currentRatio() : 0,
+      ratio: active ? currentRatio() : snapshots.get(tab.id)?.ratio ?? 0,
+      fromDisk: true,
       kind
     }
     snapshots.set(tab.id, snapshot)
     store.update(tab.id, { dirty: false, name: result.value.name, path: result.value.path })
-    if (wasActive) {
+    if (active) {
       apply(snapshot)
       options.afterActivate()
-    }
+    } else notify(`「${tab.name}」已在外部修改，切到该标签可查看最新内容`)
     render()
   }
 
   return { open, activate: activateTab, close: closeTab, closeAllForWindow, next, previous, syncCurrent, addBlank, reload,
+    saveSnapshot, commitSave, renamePath, deletePath, keepLocalCopy,
     tabs: () => store.tabs, activeId: () => store.activeId, snapshotRatio: id => snapshots.get(id)?.ratio }
 }

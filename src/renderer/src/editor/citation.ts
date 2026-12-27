@@ -25,7 +25,9 @@ export async function documentHash(markdown: string): Promise<string> {
 export type CitationMatch = 'exact' | 'partial' | 'missing'
 
 /** 将 Markdown 引用映射到 ProseMirror 文本位置，跨强调/链接等样式边界定位。 */
-export function revealCitation(view: EditorView, markdown: string, source: AiSource): CitationMatch {
+export function revealCitation(
+  view: EditorView, markdown: string, source: AiSource, lineContext?: string
+): CitationMatch {
   const doc = view.state.doc
   const choose = (from: number, to: number): void => {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, from, to)).scrollIntoView())
@@ -60,17 +62,26 @@ export function revealCitation(view: EditorView, markdown: string, source: AiSou
     })
     if (headings.length) expected = headings.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected))[0]
   }
-  function find(quote: string): boolean {
+  function find(quote: string, offset = 0, length = quote.length): boolean {
     if (!quote) return false
-    const matches: number[] = []
+    let best = -1
     let cursor = rendered.indexOf(quote)
-    while (cursor >= 0) { matches.push(cursor); cursor = rendered.indexOf(quote, cursor + 1) }
-    if (!matches.length) return false
-    const best = matches.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected))[0]
-    choose(positions[best], positions[best + quote.length - 1] + 1)
+    while (cursor >= 0) {
+      if (best < 0 || Math.abs(cursor - expected) < Math.abs(best - expected)) best = cursor
+      if (cursor >= expected) break
+      cursor = rendered.indexOf(quote, cursor + 1)
+    }
+    if (best < 0) return false
+    choose(positions[best + offset], positions[best + offset + length - 1] + 1)
     return true
   }
   const quote = compact(source.contextKind === 'selection' ? source.snippet : plain(source.snippet))
+  // 搜索词可能在上一行末尾也出现。先确定命中行，再只选中该行里的检索词。
+  if (lineContext && quote) {
+    const context = compact(plain(lineContext))
+    const offset = context.indexOf(quote)
+    if (offset >= 0 && find(context, offset, quote.length)) return 'exact'
+  }
   if (find(quote)) return 'exact'
   // 内容已变化时只定位仍匹配的长句，并向用户明确报告部分匹配。
   const lines = source.snippet.split('\n').map(line => compact(plain(line))).filter(line => line.length >= 8).sort((a, b) => b.length - a.length)

@@ -5,6 +5,7 @@ import { setTableMenuState } from '../menu'
 import { guard } from './guard'
 import { registerExternalIpc } from './external'
 import { registerFileIpc } from './files'
+import { registerHistoryIpc } from './history'
 import { registerFsOpsIpc } from './fs-ops'
 import { registerImageIpc } from './images'
 import { watchFiles } from './watcher'
@@ -21,12 +22,12 @@ const APP_NAME = 'mdEdit'
 
 function registerWindowIpc(): void {
   // 标题栏展示当前文件名,未保存时前置圆点标记
-  ipcMain.on('window:document-state', (event, fileName: string | null, dirty: boolean) => {
+  ipcMain.on('window:document-state', (event, fileName: string | null, dirty: boolean, unsavedNames?: string[]) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) return
     window.setTitle(fileName ? `${dirty ? '● ' : ''}${fileName} — ${APP_NAME}` : APP_NAME)
-    // 关窗拦截依赖这份状态判断是否需要挽留
-    updateDocState(window, fileName, dirty)
+    // 标题反映当前文档，关窗和重启更新则必须保护整个窗口。
+    updateDocState(window, unsavedNames?.join('、') || fileName, dirty || !!unsavedNames?.length)
   })
 
   // 渲染层同步当前文档/选区是否允许使用表格菜单（.txt 纯文本时置灰）
@@ -99,6 +100,7 @@ function registerWindowIpc(): void {
 
 export function registerIpc(): void {
   registerFileIpc()
+  registerHistoryIpc()
   registerWorkspaceIpc()
   registerExternalIpc()
   registerFsOpsIpc()

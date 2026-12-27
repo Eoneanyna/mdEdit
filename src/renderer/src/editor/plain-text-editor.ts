@@ -1,4 +1,6 @@
 import type { EditorSearch } from './editor'
+import type { CitationMatch } from './citation'
+import type { AiSource } from '@shared/ipc'
 import { findTextMatches, type TextMatch } from '../search/text-match'
 import type { SearchSnapshot } from '../search/search-plugin'
 
@@ -116,6 +118,32 @@ export class PlainTextEditor {
     return this.#textarea.selectionStart
   }
 
+  /** 通过 Chromium 的编辑命令合并为一次原生撤销，不读写系统剪贴板。 */
+  applyRewrite({ from, to, text }: { from: number; to: number; text: string }): void {
+    this.focus()
+    this.#textarea.setSelectionRange(from, to)
+    if (document.activeElement !== this.#textarea || !document.execCommand('insertText', false, text)) {
+      throw new Error('无法应用改写，请重新选择正文')
+    }
+  }
+
+  /** 文本框统一用 LF；同一片段多次出现时，从命中的行开始找。 */
+  revealSource(source: AiSource): CitationMatch {
+    const text = this.#editingText()
+    const quote = toEditingText(source.snippet)
+    if (!quote) return 'missing'
+    let start = 0
+    for (let i = 1; i < (source.startLine ?? 1); i++) {
+      start = text.indexOf('\n', start) + 1
+      if (start === 0) return 'missing'
+    }
+    const from = text.indexOf(quote, start)
+    if (from < 0 || (source.startLine && text.slice(start, from).includes('\n'))) return 'missing'
+    this.focus()
+    this.#select(from, from + quote.length)
+    return 'exact'
+  }
+
   setCursor(pos: number): void {
     const safe = Math.max(0, Math.min(pos, this.#textarea.value.length))
     this.#textarea.setSelectionRange(safe, safe)
@@ -209,8 +237,12 @@ export class PlainTextEditor {
   #reveal(): void {
     const match = this.#matches[this.#index]
     if (!match) return
-    this.#textarea.setSelectionRange(match.from, match.to)
-    const line = this.#editingText().slice(0, match.from).split('\n').length - 1
+    this.#select(match.from, match.to)
+  }
+
+  #select(from: number, to: number): void {
+    this.#textarea.setSelectionRange(from, to)
+    const line = this.#editingText().slice(0, from).split('\n').length - 1
     const lineHeight = Number.parseFloat(getComputedStyle(this.#textarea).lineHeight) || 24
     const target = line * lineHeight - this.#textarea.clientHeight / 3
     if (Number.isFinite(target)) {

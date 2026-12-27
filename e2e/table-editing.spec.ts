@@ -5,7 +5,7 @@
  * F3 图形化网格选择器、自定义行列、默认无显式对齐与插入位置。
  */
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { launchApp, makeWorkspace, type AppHarness, type PageHooks } from './helpers'
 
@@ -416,16 +416,12 @@ test('F2 原生「编辑 → 表格」仅含四项且无新增顶级菜单；对
   expect(saved.split('\n')[1]).toMatch(/\|\s*:-+\s*\|\s*:-+:\s*\|\s*-+\s*\|/)
 })
 
-test('F2 搜索框获焦时禁用对齐，旧菜单命令不改纯表文档，回到表格后恢复', async () => {
-  const { app, win } = harness!
-  await openContent(win, 'table.md', THREE_BY_FOUR)
-  const menuStates = async () => (await tableMenuInfo(app)).enabled.map(item => item.enabled)
-  await expect.poll(menuStates).toEqual([true, true, true, true])
-  await win.evaluate(() => (window as unknown as PageHooks).__search.open())
-  const query = win.locator('.search-bar [data-role="query"]')
-  await expect(query).toBeFocused()
-  await expect.poll(menuStates).toEqual([true, false, false, false])
+async function expectAlignmentEnabled(app: AppHarness['app'], enabled: boolean): Promise<void> {
+  await expect.poll(async () => (await tableMenuInfo(app)).enabled.map(item => item.enabled))
+    .toEqual([true, enabled, enabled, enabled])
+}
 
+async function sendStaleAlignment({ app, win }: AppHarness): Promise<void> {
   const receipt = await win.evaluateHandle(() => {
     const status = { received: false }
     const unsubscribe = window.api.onMenu('menu:table-align-center', () => {
@@ -436,21 +432,70 @@ test('F2 搜索框获焦时禁用对齐，旧菜单命令不改纯表文档，�
   })
   await clickMenuChannel(app, 'menu:table-align-center')
   await expect.poll(() => receipt.evaluate(status => status.received)).toBe(true)
-  expect(await markdown(win)).toBe(THREE_BY_FOUR)
-  expect(await win.evaluate(() => (window as unknown as PageHooks).__doc.dirty)).toBe(false)
-  await expect(query).toBeFocused()
-  await expect.poll(menuStates).toEqual([true, false, false, false])
+  await receipt.dispose()
+}
 
-  await win.evaluate(() => (window as unknown as PageHooks).__search.close())
+async function checkInactiveTable(current: AppHarness, target: Locator, original: string): Promise<void> {
+  const { app, win } = current
+  await expect(target).toBeFocused()
+  await expectAlignmentEnabled(app, false)
+  await sendStaleAlignment(current)
+  expect(await markdown(win)).toBe(original)
+  expect(await win.evaluate(() => (window as unknown as PageHooks).__doc.dirty)).toBe(false)
+  await expect(target).toBeFocused()
+  await expectAlignmentEnabled(app, false)
+}
+
+async function checkAlignmentRestored({ app, win }: AppHarness): Promise<void> {
   await clickCell(win, 1, 1)
-  await expect.poll(menuStates).toEqual([true, true, true, true])
+  await expect(win.locator('.ProseMirror')).toBeFocused()
+  await expectAlignmentEnabled(app, true)
   await clickTableMenuItem(app, '居中对齐')
   await expect.poll(() => markdown(win)).toContain('| - | :-: | - |')
+}
+
+test('F2 搜索框获焦时禁用对齐，旧菜单命令不改纯表文档，回到表格后恢复', async () => {
+  const { app, win } = harness!
+  await openContent(win, 'table.md', THREE_BY_FOUR)
+  await expectAlignmentEnabled(app, false)
+  await clickCell(win, 1, 1)
+  await expectAlignmentEnabled(app, true)
+  await win.evaluate(() => (window as unknown as PageHooks).__search.open())
+  await checkInactiveTable(harness!, win.locator('.search-bar [data-role="query"]'), THREE_BY_FOUR)
+  await win.evaluate(() => (window as unknown as PageHooks).__search.close())
+  await checkAlignmentRestored(harness!)
 })
+
+for (const [panel, trigger, focus] of [
+  ['工作区搜索', '[data-tab="search"]', '#workspace-search-input'],
+  ['AI 改写', '#ai-rewrite', '#rewrite-instruction'],
+  ['链接预览', '.ProseMirror a', '#link-content'],
+  ['历史', '#btn-history', '#history-scope'],
+  ['源码', '#btn-source', '#source-text']
+] as const) {
+  test(`F2 ${panel}获焦时旧命令不改表格，复焦后可对齐`, async () => {
+    const { app, win } = harness!
+    const file = await openContent(win, 'table.md', THREE_BY_FOUR + '\n[定位](#标题)\n\n## 标题\n')
+    await win.evaluate(dir => (window as unknown as {
+      __actions: { setWorkspace(path: string): Promise<void> }
+    }).__actions.setWorkspace(dir), dirname(file))
+    const original = await markdown(win)
+    await clickCell(win, 1, 1)
+    await expectAlignmentEnabled(app, true)
+    if (trigger === '#ai-rewrite') await win.locator('#btn-ai').click()
+    await win.locator(trigger).click({ modifiers: trigger === '.ProseMirror a' ? [MOD] : [] })
+    await checkInactiveTable(harness!, win.locator(focus), original)
+    await win.keyboard.press('Escape')
+    await checkAlignmentRestored(harness!)
+  })
+}
 
 test('F2 多列选区对齐逐列生效；未在表格内不执行；多标签只改当前标签', async () => {
   const { app, win } = harness!
-  const aFile = await openContent(win, 'A.md', THREE_BY_FOUR)
+  // 窄窗下编辑器左边缘和侧栏拖动条相邻，必须点击表格外真实可编辑的段落。
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 680))
+  const original = '表格说明\n\n' + THREE_BY_FOUR
+  await openContent(win, 'A.md', original)
   const bFile = join(makeWorkspace({ 'B.md': THREE_BY_FOUR }), 'B.md')
   await win.evaluate((p: string) => (window as unknown as PageHooks).__actions.openPath(p), bFile)
   await expect.poll(() => win.evaluate(() => (window as unknown as PageHooks).__doc.name)).toBe('B.md')
@@ -459,22 +504,27 @@ test('F2 多列选区对齐逐列生效；未在表格内不执行；多标签�
   await dragCells(win, 0, 0, 3, 1)
   await clickTableMenuItem(app, '右对齐')
   await expect.poll(() => markdown(win)).toMatch(/\|\s*-+:\s*\|\s*-+:\s*\|\s*-+\s*\|/)
+  const aligned = await markdown(win)
 
   // 切回 A：A 未被修改且不脏
   const tabs = await win.evaluate(() => (window as unknown as PageHooks).__actions.tabs.list())
   const tabA = tabs.find((tab) => tab.name === 'A.md')!
   await win.evaluate((id: string) => (window as unknown as PageHooks).__actions.tabs.activate(id), tabA.id)
   await expect.poll(() => win.evaluate(() => (window as unknown as PageHooks).__doc.name)).toBe('A.md')
-  expect(await markdown(win)).toBe(THREE_BY_FOUR)
+  expect(await markdown(win)).toBe(original)
   expect(await win.evaluate(() => (window as unknown as PageHooks).__doc.dirty)).toBe(false)
 
   // 光标移出表格：对齐项禁用且菜单 IPC 不修改文档
-  await win.locator('.ProseMirror').click({ position: { x: 2, y: 2 } })
-  const before = await markdown(win)
+  await clickCell(win, 1, 0)
+  await expect.poll(async () => (await tableMenuInfo(app)).enabled.find((i) => i.label === '居中对齐')?.enabled).toBe(true)
+  await clickParagraph(win)
   await expect.poll(async () => (await tableMenuInfo(app)).enabled.find((i) => i.label === '居中对齐')?.enabled).toBe(false)
-  await clickMenuChannel(app, 'menu:table-align-center')
-  expect(await markdown(win)).toBe(before)
-  void aFile
+  await sendStaleAlignment(harness!)
+  expect(await markdown(win)).toBe(original)
+  expect(await win.evaluate(() => (window as unknown as PageHooks).__doc.dirty)).toBe(false)
+  await win.evaluate(() => (window as unknown as PageHooks).__actions.tabs.next())
+  await expect.poll(() => win.evaluate(() => (window as unknown as PageHooks).__doc.name)).toBe('B.md')
+  expect(await markdown(win)).toBe(aligned)
 })
 
 test('F2 .txt 纯文本下四项菜单置灰，强制 IPC 提示且不改写文本', async () => {
@@ -584,6 +634,7 @@ test('F3 网格选 3 列 × 4 行插入后一次 Ctrl+Z 移除整表，光标在
 
 test('F3 默认 3×3 与自定义 5×2；非法输入阻止提交并显示错误', async () => {
   const { app, win } = harness!
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 680))
   await openContent(win, 'table.md', '段落\n')
 
   await clickParagraph(win)
@@ -593,7 +644,7 @@ test('F3 默认 3×3 与自定义 5×2；非法输入阻止提交并显示错误
   expect(await win.locator('.ProseMirror th').count()).toBe(3)
   expect(await win.locator('.ProseMirror td').count()).toBe(6)
 
-  await win.locator('.ProseMirror').click({ position: { x: 2, y: 2 } })
+  await clickParagraph(win)
   await clickTableMenuItem(app, '插入表格…')
   const cols = win.locator('[data-role="cols"]')
   const rows = win.locator('[data-role="rows"]')
@@ -622,17 +673,17 @@ test('F3 默认 3×3 与自定义 5×2；非法输入阻止提交并显示错误
   await expect(confirm).toBeEnabled()
   await rows.press('Enter')
   await expect(contentTables(win)).toHaveCount(2)
-  // 两张表尺寸集合：默认 3×3（3 th + 6 td）与新表 5×2（5 th + 5 td）；落点取决于点击后的光标位置
+  // 光标已回到原段落，第二次插入的新表应位于原表之前。
   const dims = await contentTables(win).evaluateAll((tables) =>
     tables.map((table) => ({
       headers: table.querySelectorAll('th').length,
       cells: table.querySelectorAll('td').length
     }))
   )
-  expect(dims).toEqual(expect.arrayContaining([
-    { headers: 3, cells: 6 },
-    { headers: 5, cells: 5 }
-  ]))
+  expect(dims).toEqual([
+    { headers: 5, cells: 5 },
+    { headers: 3, cells: 6 }
+  ])
   const out = await markdown(win)
   expect(out).toContain('|   |   |   |   |   |\n| - | - | - | - | - |\n|   |   |   |   |   |\n')
 })

@@ -12,6 +12,18 @@ const DEFAULTS: Record<AiConfig['provider'], { baseUrl: string; model: string }>
   custom: { baseUrl: '', model: '' }
 }
 
+// 模型请求与网页搜索相互独立。按实际接口归类，防止把远程 Ollama 误标为本机。
+export function modelLocation(config: AiConfig): string {
+  const endpoint = config.baseUrl || DEFAULTS[config.provider].baseUrl
+  if (!endpoint) return '待设置接口'
+  try {
+    const url = new URL(endpoint)
+    if (!['http:', 'https:'].includes(url.protocol)) return '接口地址无效'
+    if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return '本机模型'
+    return config.provider === 'custom' || config.provider === 'ollama' ? '远程模型' : '云端模型'
+  } catch { return '接口地址无效' }
+}
+
 export function createModelConfig(options: {
   elements: AiPanelElements
   state: AiPanelState
@@ -33,10 +45,21 @@ export function createModelConfig(options: {
     web.checked = next.useWeb
   }
   function bind(): void {
-    configToggle.addEventListener('click', () => {
-      const open = configBody.style.display === 'none'
-      configBody.style.display = open ? 'flex' : 'none'
+    const details = [elements.profile, elements.ragStatus].map(container => container.querySelector('details')!)
+    function showConfig(open: boolean): void {
+      if (open) for (const section of details) section.open = false
+      configBody.hidden = !open
       configToggle.setAttribute('aria-expanded', String(open))
+    }
+    for (const section of details) section.addEventListener('toggle', () => {
+      if (section.open) showConfig(false)
+    })
+    configToggle.addEventListener('click', () => {
+      showConfig(!!configBody.hidden)
+    })
+    elements.setup.addEventListener('click', () => {
+      showConfig(true)
+      provider.focus()
     })
     provider.addEventListener('change', () => {
       const defaults = DEFAULTS[provider.value as AiConfig['provider']]
@@ -65,7 +88,12 @@ export function createModelConfig(options: {
     saveButton.addEventListener('click', () => {
       void (async () => {
         saveButton.disabled = true
-        try { await window.api.setAiConfig(config()); status.textContent = '配置已保存' }
+        try {
+          await window.api.setAiConfig(config())
+          status.textContent = '配置已保存'
+          showConfig(false)
+          configToggle.focus()
+        }
         catch { status.textContent = '配置保存失败，请检查系统凭据存储和文件权限' }
         finally { saveButton.disabled = false }
       })()

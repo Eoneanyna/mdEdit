@@ -2,7 +2,7 @@ import { app, BrowserWindow } from 'electron'
 import { registerIpc } from './ipc'
 import { buildAppMenu } from './menu'
 import { pickFileArg, setPendingFile } from './pending-file'
-import { createMainWindow } from './window'
+import { backgroundTest, createMainWindow } from './window'
 import { join } from 'node:path'
 import { configureRagProcess, stopRagProcess } from './ai/rag-process'
 import {
@@ -14,6 +14,12 @@ import {
 // Windows 上任务栏分组与通知需要显式声明 AppUserModelId
 app.setAppUserModelId('com.mdedit.app')
 
+function activateWindow(window: BrowserWindow): void {
+  if (backgroundTest) return
+  if (window.isMinimized()) window.restore()
+  window.focus()
+}
+
 /** 把文件送到已打开的窗口;窗口还没准备好则先暂存 */
 function deliverFile(filePath: string): void {
   const [window] = BrowserWindow.getAllWindows()
@@ -21,8 +27,7 @@ function deliverFile(filePath: string): void {
     setPendingFile(filePath)
     return
   }
-  if (window.isMinimized()) window.restore()
-  window.focus()
+  activateWindow(window)
   window.webContents.send('app:open-file', filePath)
 }
 
@@ -43,8 +48,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', (_event, argv) => {
     const [window] = BrowserWindow.getAllWindows()
     if (!window) return
-    if (window.isMinimized()) window.restore()
-    window.focus()
+    activateWindow(window)
 
     const filePath = pickFileArg(argv)
     if (filePath) window.webContents.send('app:open-file', filePath)

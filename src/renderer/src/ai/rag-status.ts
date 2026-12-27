@@ -11,14 +11,14 @@ export function createRagStatus(container: HTMLElement, getWorkspace: () => stri
   clearOutcome: () => void
   dispose: () => void
 } {
-  container.innerHTML = `<details class="ai-rag-status">
-    <summary id="ai-rag-summary">本地检索：检测中…</summary>
+  container.innerHTML = `<details class="ai-rag-status" name="ai-settings">
+    <summary id="ai-rag-summary">本地检索<span>检测中…</span></summary>
     <div id="ai-rag-info"></div>
     <div id="ai-rag-outcome"></div>
     <button class="ai-btn" id="ai-rag-refresh" type="button">刷新状态</button>
     <button class="ai-btn" id="ai-rag-restart" type="button" hidden>重启内置检索</button>
   </details>`
-  const summary = container.querySelector<HTMLElement>('#ai-rag-summary')!
+  const summary = container.querySelector<HTMLElement>('#ai-rag-summary span')!
   const info = container.querySelector<HTMLElement>('#ai-rag-info')!
   const outcome = container.querySelector<HTMLElement>('#ai-rag-outcome')!
   let refreshing = false
@@ -31,25 +31,25 @@ export function createRagStatus(container: HTMLElement, getWorkspace: () => stri
       if (disposed) return
       container.querySelector<HTMLButtonElement>('#ai-rag-restart')!.hidden = !state.managed
       if (!state.available) {
-        summary.textContent = state.serviceState === 'starting' ? '本地检索：启动中…' : '本地检索：关键词模式'
+        summary.textContent = state.serviceState === 'starting' ? '启动中…' : '关键词模式'
         info.textContent = state.error || 'RAG 服务未连接，提问时使用内置关键词检索。'
         return
       }
       if (!state.compatible) {
-        summary.textContent = '本地检索：服务需要重启或更新'
+        summary.textContent = '服务需要重启或更新'
         info.textContent = '当前服务版本不兼容，将使用关键词检索；更新代码后请重启 RAG 服务。'
         return
       }
       const embedder = state.embedder === 'hash' ? '哈希向量（语义模型未启用）' : state.embedder || '尚未加载'
       const index = state.indexed ? `${state.chunks} 个文档块` : '尚未建立索引，首次提问时自动建立'
-      summary.textContent = state.building ? '本地检索：' + (PHASES[state.phase] || '构建索引中')
-        : state.error ? '本地检索：索引异常' : '本地检索：RAG 已连接'
+      summary.textContent = state.building ? PHASES[state.phase] || '构建索引中'
+        : state.error ? '索引异常' : 'RAG 已连接'
       const progress = state.building && state.total > 0 ? `\n进度：${state.completed}/${state.total} 个文档块` : ''
       const different = state.workspace && getWorkspace() && state.workspace.replace(/\\/g, '/') !== getWorkspace()!.replace(/\\/g, '/')
         ? '\n索引属于其他工作区，提问时自动切换。' : ''
       info.textContent = `嵌入器：${embedder}\n索引：${index}\n索引工作区：${state.workspace || '无'}${progress}${different}${state.error ? '\n' + state.error : ''}`
     } catch {
-      if (!disposed) { summary.textContent = '本地检索：状态获取失败'; info.textContent = '可点击刷新重试；提问仍会自动尝试检索。' }
+      if (!disposed) { summary.textContent = '状态获取失败'; info.textContent = '可点击刷新重试；提问仍会自动尝试检索。' }
     } finally { refreshing = false }
   }
   container.querySelector('#ai-rag-refresh')!.addEventListener('click', () => void refresh())

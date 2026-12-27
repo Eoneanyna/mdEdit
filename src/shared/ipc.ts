@@ -1,5 +1,7 @@
 import type { AutoUpdateSnapshot, UpdateCheckResult, UpdaterChoice, UpdaterEvent } from './update'
 import type { UpdaterPreferencesSnapshot } from './update'
+import type { HistoryApi, HistoryScope } from './history'
+import type { DocumentPreview } from './links'
 
 export type {
   AutoUpdateSnapshot,
@@ -15,6 +17,9 @@ export type {
  * 注意:本文件会被渲染进程加载,不得依赖 Node 类型。
  */
 
+/** 写入前发现原文件已变化或不在原处，保留本地草稿交给用户处理。 */
+export const FILE_CONFLICT = 'FILE_CONFLICT'
+
 /** 主进程菜单向渲染进程派发的动作。每一项都必须在渲染层有对应实现 */
 export type MenuChannel =
   | 'menu:file-new'
@@ -22,12 +27,19 @@ export type MenuChannel =
   | 'menu:folder-open'
   | 'menu:file-save'
   | 'menu:file-save-as'
+  | 'menu:history'
+  | 'menu:preview-link'
   | 'menu:export-text'
   | 'menu:export-markdown'
   | 'menu:file-new-text'
   | 'menu:find'
   | 'menu:toggle-outline'
+  | 'menu:toggle-sidebar'
+  | 'menu:toggle-focus'
+  | 'menu:quick-open'
+  | 'menu:workspace-search'
   | 'menu:ai-toggle'
+  | 'menu:ai-rewrite'
   | 'menu:check-update'
   | 'menu:update-auto-check'
   | 'menu:update-auto-download'
@@ -119,6 +131,32 @@ export interface FileEntry {
   kind: FileKind | null
 }
 
+/** 根目录由主进程根据当前工作区决定，检索词只按字面匹配。 */
+export interface WorkspaceSearchRequest {
+  mode: 'files' | 'content'
+  query: string
+}
+
+export interface WorkspaceSearchHit {
+  /** 磁盘文件行号，从 1 开始。同一行仅列出一次。 */
+  line: number
+  snippet: string
+  /** 第一个命中在片段中的位置 */
+  offset: number
+}
+
+export interface WorkspaceSearchFile {
+  path: string
+  relativePath: string
+  hits: WorkspaceSearchHit[]
+}
+
+export interface WorkspaceSearchResult {
+  files: WorkspaceSearchFile[]
+  /** 搜索有截断或跳过的文件时，说明未覆盖的范围。 */
+  notices: string[]
+}
+
 /** 读入的文档内容 */
 export interface OpenedDocument {
   path: string
@@ -154,6 +192,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
 export const TEST_HOOKS_FLAG = '--enable-test-hooks'
 
 export interface RendererApi {
+  history: HistoryApi
   platform: Platform
   versions: RuntimeVersions
 
@@ -170,6 +209,9 @@ export interface RendererApi {
   chooseFolder: () => Promise<string | null>
   /** 读取某个目录下的直接子项(已过滤为受支持的类型与目录) */
   readDir: (dirPath: string) => Promise<Result<FileEntry[]>>
+  searchWorkspace: (request: WorkspaceSearchRequest) => Promise<Result<WorkspaceSearchResult>>
+  cancelWorkspaceSearch: () => void
+  previewLink: (source: string, href: string) => Promise<Result<DocumentPreview>>
 
   /** 弹出文件选择框 */
   chooseFile: () => Promise<string | null>
@@ -187,7 +229,7 @@ export interface RendererApi {
   /** 用系统默认程序打开文档内的图片 */
   openImage: (documentPath: string, relativePath: string) => Promise<Result<null>>
   /** 写入文本内容 */
-  writeFile: (filePath: string, content: string) => Promise<Result<null>>
+  writeFile: (filePath: string, content: string, expectedContent?: string, scope?: HistoryScope) => Promise<Result<null>>
 
   /** 在目录下新建文件,返回新文件路径 */
   createFile: (dirPath: string, name: string) => Promise<Result<string>>
@@ -237,7 +279,7 @@ export interface RendererApi {
   setReadingProgress: (filePath: string, progress: ReadingProgress) => Promise<void>
 
   /** 同步窗口标题上的文件名与未保存标记 */
-  setDocumentState: (fileName: string | null, dirty: boolean) => void
+  setDocumentState: (fileName: string | null, dirty: boolean, unsavedNames?: string[]) => void
   /** 同步「编辑 → 表格」子菜单的可用状态（.txt 纯文本与不在表格内时置灰） */
   setTableMenuState: (state: TableMenuState) => void
 
@@ -265,6 +307,8 @@ export interface RendererApi {
   testAiConnection: (config: AiConfig) => Promise<Result<{ model: string; latencyMs: number }>>
   /** AI 助手:发起一次检索增强问答 */
   aiQuery: (req: AiQueryRequest) => Promise<Result<AiQueryResponse>>
+  rewriteSelection: (request: import('./rewrite').RewriteRequest) => Promise<Result<string[]>>
+  cancelRewrite: () => Promise<void>
   cancelAiQuery: () => Promise<void>
   onAiEvent: (handler: (event: AiQueryEvent) => void) => () => void
   getRagStatus: () => Promise<RagStatus>

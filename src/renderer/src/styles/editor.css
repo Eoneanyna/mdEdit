@@ -21,7 +21,7 @@
   display: none;
   position: relative;
   height: 100%;
-  max-width: 860px;
+  max-width: var(--measure);
   margin: 0 auto;
   overflow: hidden;
   background: var(--bg);
@@ -34,7 +34,7 @@
 .plain-text-editor__backdrop,
 .plain-text-editor__input {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: calc(var(--text-size) - 1px);
   line-height: 1.75;
   letter-spacing: normal;
   tab-size: 4;
@@ -74,15 +74,96 @@
   overflow-y: auto;
 }
 
-/* Typora 式的单栏排版:内容居中并限制行宽,避免宽屏下一行拉太长 */
+/* 正文、块工具和浮动工具栏共用应用色板。 */
 .editor-pane .milkdown {
-  background: var(--bg);
+  --crepe-base-font-size: var(--text-size);
+  --crepe-font-default: var(--font-ui);
+  --crepe-font-title: var(--font-prose);
+  --crepe-font-code: var(--font-mono);
+  --crepe-color-background: var(--bg);
+  --crepe-color-on-background: var(--fg);
+  --crepe-color-surface: var(--bg-subtle);
+  --crepe-color-surface-low: var(--bg-hover);
+  --crepe-color-on-surface: var(--fg);
+  --crepe-color-on-surface-variant: var(--fg-muted);
+  --crepe-color-outline: var(--fg-muted);
+  --crepe-color-primary: var(--accent);
+  --crepe-color-secondary: var(--accent-soft);
+  --crepe-color-on-secondary: var(--accent);
+  --crepe-color-inverse: var(--bg-subtle);
+  --crepe-color-on-inverse: var(--fg);
+  --crepe-color-error: var(--error);
+  --crepe-color-hover: var(--bg-hover);
+  --crepe-color-inline-code: var(--accent);
+  --crepe-color-inline-area: var(--accent-soft);
+  --crepe-color-selected: light-dark(#b9e2d4, #355f53);
+  --crepe-shadow-1: var(--shadow);
+  --crepe-shadow-2: var(--shadow);
 }
 
 .editor-pane .milkdown .ProseMirror {
-  max-width: 860px;
+  max-width: var(--measure);
   margin: 0 auto;
-  padding: 48px 32px 40vh 32px;
+  min-height: calc(100vh - var(--bar-height) - var(--status-height));
+  padding: 40px clamp(56px, 7cqw, 62px) 40vh;
+  font-family: var(--font-prose);
+  caret-color: var(--accent);
+}
+
+.editor-pane .ProseMirror :is(h1,h2,h3,h4,h5,h6) {
+  font-weight: 650;
+  line-height: 1.42;
+  margin: 1.12em 0 .32em;
+}
+.editor-pane .ProseMirror h1 { font-size: 2em; letter-spacing: -.025em; }
+.editor-pane .ProseMirror h2 { font-size: 1.44em; }
+.editor-pane .ProseMirror h3 { font-size: 1.2em; }
+.editor-pane .ProseMirror h4 { font-size: 1.1em; }
+.editor-pane .ProseMirror :is(h5,h6) { font-size: 1em; }
+.editor-pane .milkdown .ProseMirror > :first-child { margin-top: 0; }
+.editor-pane .ProseMirror > h1:first-of-type:first-child { margin-top: 0; }
+.editor-pane .ProseMirror p { line-height: 1.85; padding: .22em 0; }
+.editor-pane .ProseMirror code { padding-inline: .32em; }
+.editor-pane .ProseMirror a { text-underline-offset: .2em; }
+.editor-pane .ProseMirror blockquote {
+  margin: 12px 0;
+  padding: 7px 16px;
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+  border-radius: 0 6px 6px 0;
+}
+.editor-pane .ProseMirror blockquote::before {
+  background: var(--accent);
+  width: 3px;
+  top: 0;
+  bottom: 0;
+}
+.editor-pane .milkdown .milkdown-table-block { margin: 12px 0; }
+.editor-pane .milkdown-table-block :is(td,th) {
+  border-color: var(--border);
+  padding: 4px 13px;
+}
+.editor-pane .milkdown-table-block th { background: var(--bg-subtle); }
+.editor-pane .milkdown-table-block p { line-height: 1.6; font-size: .92em; }
+.editor-pane .milkdown-list-item-block li .label-wrapper { height: 2.3em; }
+
+/* 面板改变宽度后，避免上一个悬停位置的块操作按钮盖住正文。 */
+.editor-pane:not(:hover) .milkdown-block-handle {
+  visibility: hidden;
+}
+.editor-pane .milkdown-block-handle .operation-item {
+  width: 24px;
+  height: 26px;
+  padding: 3px;
+}
+.editor-pane .milkdown-block-handle .operation-item svg {
+  width: 18px;
+  height: 20px;
+}
+.editor-pane .milkdown .milkdown-block-handle { transition: opacity .14s; }
+@container (max-width: 560px) {
+  .editor-pane .milkdown .ProseMirror { padding: 28px 24px 40vh 56px; }
+  .editor-pane .milkdown-table-block :is(td,th) { padding: 3px 7px; }
 }
 
 /* 格式刷已拾取格式,等待用户选中目标文字 */
