@@ -2,11 +2,11 @@
 
 一个本地优先的所见即所得 Markdown 编辑器,类 Typora 体验,支持 Windows、macOS 与 Linux。
 
-文档默认保存在本地，无需账号。启用 AI 后，云端模型会收到问题、最近会话和检索片段；启用网页搜索时，问题也会发送给搜索服务。使用本地 Ollama 并关闭网页搜索时，问答可以在本机完成。
+文档默认保存在本地，无需账号。草稿和保存前版本默认在本机明文保留 30 天，可按工作区关闭或清空。使用云端模型时，问答会发送问题、最近会话和检索片段，选区改写只发送改写要求与选中文字。启用网页搜索时，检索词也会发送给搜索服务。使用本机 Ollama 并关闭网页搜索时，问答和改写可以在本机完成。
 
 ![mdEdit 写作工作区，左侧按文件夹浏览，中间编辑 Markdown](docs/screenshot.png)
 
-[设计依据与后续计划](docs/writing-workspace.md) · [深色模式下的全文搜索](docs/workspace-search.png) · [并排阅读与 AI 问答](docs/writing-assistant.png)
+[设计依据与交互说明](docs/writing-workspace.md) · [全文搜索](docs/workspace-search.png) · [草稿与历史](docs/local-history.png) · [链接预览](docs/link-preview.png) · [AI 问答](docs/writing-assistant.png) · [选区改写](docs/selection-rewrite.png)
 
 ## 特性
 
