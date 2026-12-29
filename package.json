@@ -1,6 +1,6 @@
 {
   "name": "mdedit",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "本地优先的所见即所得 Markdown 编辑器",
   "main": "./out/main/index.js",
   "author": "cxy <adc.rabbit@foxmail.com>",
@@ -46,6 +46,7 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "esbuild": "0.28.2",
     "jsdom": "^31.3.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
