@@ -46,6 +46,35 @@ it('propagates cancellation instead of silently returning summaries', async () =
 it('rejects dictionary results matching only the first word of a technical query', () => {
   expect(rankWebResults([{ title: 'retrieval dictionary', description: 'retrieve something', url: 'https://example.com' }], 'retrieval augmented generation RAG definition')).toEqual([])
 })
+it('matches the topic of a definition question in Chinese or English without requiring the question wording', () => {
+  const chinese = { title: '检索增强生成（RAG）实战', description: '用外部知识辅助回答', url: 'https://example.com/zh' }
+  const english = { title: 'Retrieval-augmented generation', description: 'How RAG works', url: 'https://example.com/en' }
+  expect(rankWebResults([chinese, english], 'RAG的定义是什么')).toEqual([chinese, english])
+})
+it('rejects unrelated results matching only question fragments or part of an English word', () => {
+  const unrelated = [
+    { title: '引力的定义是什么', description: '物理概念', url: 'https://example.com/gravity' },
+    { title: 'Storage and fragmentation', description: 'Disk management', url: 'https://example.com/disk' }
+  ]
+  expect(rankWebResults(unrelated, 'RAG的定义是什么')).toEqual([])
+})
+it.each([
+  ['什么是引力？', '引力与质量', '什么是浮力？'],
+  ['缓存的概念是什么？', '缓存原理', '内存的概念是什么？'],
+  ['请问缓存的定义是什么', '缓存原理', '请问内存的定义是什么'],
+  ['AI 搜索的定义是什么', 'AI 搜索入门', 'AI 的定义是什么'],
+  ['什么是 AI 搜索', '用 AI 搜索', 'Email 搜索'],
+  ['光是什么', '光的传播', '声音是什么'],
+  ['AI', 'AI应用', 'Email clients'],
+  ['R是什么', 'R 语言入门', 'Ruby 语言入门'],
+  ['什么是C++', 'C++ 指南', 'Python 指南'],
+  ['vector database', 'Vector databases', 'Vector graphics'],
+  ['Python 教程', 'Python3 教程', 'Java 教程']
+])('keeps the topic and existing multi-term threshold for %s', (query, relevant, unrelated) => {
+  const hit = { title: relevant, description: '', url: 'https://example.com/hit' }
+  const miss = { title: unrelated, description: '', url: 'https://example.com/miss' }
+  expect(rankWebResults([miss, hit], query)).toEqual([hit])
+})
 it('reports network failure separately from empty and irrelevant search results', async () => {
   const onStatus = vi.fn()
   const downloader = vi.spyOn(network, 'downloadPublicPage').mockRejectedValue(new Error('network unavailable'))
