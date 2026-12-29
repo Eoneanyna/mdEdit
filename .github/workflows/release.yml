@@ -169,7 +169,7 @@ jobs:
       - name: List artifacts
         run: ls -lh dist
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           # 手动触发时 tag 可能还不存在,target_commitish 让 action 从当前提交创建它;
           # 已有 tag 时则复用,不会移动 tag 指向。
