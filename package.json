@@ -43,7 +43,7 @@
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
-    "electron": "^43.9.2",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "jsdom": "^31.3.0",
