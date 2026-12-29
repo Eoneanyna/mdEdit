@@ -60,10 +60,20 @@ export function parseSearchResults(html: string, rss = false): WebSearchResult[]
 /** 过滤只碰巧命中一个普通词的结果；这只是词面相关性，不代替事实核对。 */
 export function rankWebResults(results: WebSearchResult[], query: string): WebSearchResult[] {
   const generic = new Set(['定义', '概念', '解释', '介绍', '的定义', '的定', '是什么', '什么是', 'definition', 'define', 'explain', 'please'])
-  const terms = keywords(query).filter(term => !generic.has(term))
-  if (!terms.length) return results
+  const topic = query.trim().replace(/[？?。]+$/, '').trim()
+    .replace(/^请问\s*/, '').replace(/^什么是\s*/, '')
+    .replace(/(?:的(?:定义|概念|含义)\s*)?是什么$/, '').trim()
+  if (!topic) return []
+  const terms = keywords(topic).filter(term => !generic.has(term))
+  if (!terms.length) terms.push(topic.toLowerCase())
   const minimum = Math.min(2, terms.length)
-  return results.map(result => ({ result, score: terms.filter(term => (result.title + ' ' + result.description).toLowerCase().includes(term)).length }))
+  const shortWord = /^[a-z0-9_]{1,3}$/
+  return results.map(result => {
+    const text = (result.title + ' ' + result.description).toLowerCase()
+    const words = new Set(text.match(/[a-z0-9_]+/g))
+    const score = terms.filter(term => shortWord.test(term) ? words.has(term) : text.includes(term)).length
+    return { result, score }
+  })
     .filter(item => item.score >= minimum).sort((a, b) => b.score - a.score).map(item => item.result)
 }
 export function webQuery(question: string): string {
