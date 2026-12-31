@@ -24,6 +24,7 @@ export function createAiPanel(container: HTMLElement, deps: AiPanelDeps): { work
   window.addEventListener('pagehide', () => ragStatus.dispose(), { once: true })
 
   const sessions = createSessionController({
+    exportContent: deps.exportContent,
     state,
     elements,
     renderer,

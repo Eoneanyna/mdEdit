@@ -19,6 +19,7 @@ afterEach(() => document.body.replaceChildren())
 
 it('re-reads the document path after saving an unsaved document, then writes the image', async () => {
   let path: string | null = null
+  let owner: string | null = null
   const saveImage = vi.fn(async () => ({
     ok: true as const,
     value: { relativePath: 'assets/a.png', absolutePath: 'D:/notes/assets/a.png', size: 3 }
@@ -34,7 +35,9 @@ it('re-reads the document path after saving an unsaved document, then writes the
     host,
     notify,
     documentPath: () => path,
+    activeId: () => owner,
     ensureSaved: async () => {
+      owner = 'first'
       path = 'D:/notes/a.md'
       return true
     },

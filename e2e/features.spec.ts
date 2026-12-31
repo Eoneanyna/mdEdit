@@ -3,7 +3,8 @@
  * 走真实打包产物,验证 ProseMirror / Crepe 的运行时行为,而非仅纯函数。
  */
 import { basename, join } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { expect, test, type Page } from '@playwright/test'
 import { launchApp, makeWorkspace, type AppHarness, type PageHooks } from './helpers'
 
 let harness: AppHarness | undefined
@@ -79,7 +80,14 @@ test('大纲拖动把标题连同子标题与正文一起搬走', async () => {
   await win.evaluate(() => (window as unknown as PageHooks).__actions.setTab('outline'))
   await expect.poll(() => win.locator('.outline__item').count()).toBe(4)
 
-  // 把 "b"(第 2 项)拖到 "a"(第 1 项)之前
+  await moveSecondBeforeFirst(win)
+
+  await expect
+    .poll(() => win.evaluate(() => (window as unknown as PageHooks).__editor.getMarkdown()))
+    .toMatch(/^## b[\s\S]*### c[\s\S]*正文 c[\s\S]*# a/)
+})
+
+async function moveSecondBeforeFirst(win: Page) {
   await win.evaluate(() => {
     const rows = [...document.querySelectorAll<HTMLElement>('.outline__item')]
     const data = new DataTransfer()
@@ -90,9 +98,32 @@ test('大纲拖动把标题连同子标题与正文一起搬走', async () => {
     rows[0]!.dispatchEvent(new DragEvent('drop', point))
   })
 
-  await expect
-    .poll(() => win.evaluate(() => (window as unknown as PageHooks).__editor.getMarkdown()))
-    .toMatch(/^## b[\s\S]*### c[\s\S]*正文 c[\s\S]*# a/)
+}
+
+test('CRLF 大纲移动及撤销重做未改写列表、引用或行尾', async () => {
+  const { win } = harness!
+  const first = '# First\r\n\r\n* one\r\n* two\r\n\r\n'
+  const second = '# Second\r\n\r\n[文][ref]\r\n\r\n'
+  const last = '# Last\r\n\r\n[ref]: /doc\r\n[spare]: /later\r\n'
+  const source = first + second + last
+  const file = join(makeWorkspace({ '大纲.md': source }), '大纲.md')
+  await win.evaluate(async path => {
+    window.__actions.setAutoSave(false)
+    await window.__actions.openPath(path)
+    window.__actions.setTab('outline')
+  }, file)
+  await expect(win.locator('.outline__item')).toHaveCount(3)
+  await moveSecondBeforeFirst(win)
+  const save = async (expected: string) => {
+    expect(await win.evaluate(() => window.__actions.save())).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe(expected)
+  }
+  await save(second + first + last)
+  await win.locator('.ProseMirror').focus()
+  await win.keyboard.press('ControlOrMeta+z')
+  await save(source)
+  await win.keyboard.press('ControlOrMeta+Shift+z')
+  await save(second + first + last)
 })
 
 test('重新打开同一文件时回到上次的阅读位置', async () => {

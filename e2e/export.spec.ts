@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { type AppHarness, launchApp, makeWorkspace, type PageHooks } from './helpers'
+import { type AppHarness, chooseSavePath, launchApp, makeWorkspace, type PageHooks } from './helpers'
 
 let harness: AppHarness | undefined
 
@@ -15,18 +15,6 @@ test.afterEach(async () => {
   if (current) await current.dispose()
 })
 
-/**
- * 让保存对话框直接返回指定路径。
- * 导出必经原生对话框,Playwright 点不到它,只能在主进程替换实现。
- */
-async function stubSaveDialog(app: AppHarness['app'], target: string): Promise<void> {
-  await app.evaluate(({ dialog }, filePath) => {
-    Object.assign(dialog, {
-      showSaveDialog: async () => ({ canceled: false, filePath })
-    })
-  }, target)
-}
-
 /** 触发菜单项,走的是与真实点击相同的 IPC 通道 */
 async function clickMenu(app: AppHarness['app'], channel: string): Promise<void> {
   await app.evaluate(({ BrowserWindow }, name) => {
@@ -38,7 +26,7 @@ test('导出为纯文本:剥掉标记,标题带层级编号', async () => {
   const { app, win } = harness!
   const dir = makeWorkspace({})
   const out = join(dir, '导出.txt')
-  await stubSaveDialog(app, out)
+  await chooseSavePath(app, out)
 
   await win.evaluate(() =>
     (window as unknown as PageHooks).__editor.setMarkdown(
@@ -62,7 +50,7 @@ test('转换为 Markdown:纯文本里的短行升级成标题', async () => {
   const { app, win } = harness!
   const dir = makeWorkspace({})
   const out = join(dir, '转换.md')
-  await stubSaveDialog(app, out)
+  await chooseSavePath(app, out)
 
   await win.evaluate(() =>
     (window as unknown as PageHooks).__editor.setMarkdown(
@@ -90,7 +78,7 @@ test('导出不接管当前文档,原文件与脏标记不受影响', async () =
     'source.md'
   )
 
-  await stubSaveDialog(app, out)
+  await chooseSavePath(app, out)
   await clickMenu(app, 'menu:export-text')
   await expect.poll(() => existsSync(out), { timeout: 10_000 }).toBe(true)
 

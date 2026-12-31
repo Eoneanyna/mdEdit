@@ -1,4 +1,5 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
+import type { CloseSaveMode } from '@shared/ipc'
 
 interface DocState {
   fileName: string | null
@@ -8,6 +9,8 @@ interface DocState {
 const docStates = new WeakMap<BrowserWindow, DocState>()
 /** 已确认可以关闭的窗口,避免二次拦截造成死循环 */
 const allowClose = new WeakSet<BrowserWindow>()
+const confirming = new WeakSet<BrowserWindow>()
+let nextRequest = 0
 
 /** 渲染进程超过该时限没回应保存结果,按失败处理,不再阻塞关闭流程 */
 const SAVE_TIMEOUT = 20_000
@@ -19,21 +22,25 @@ export function updateDocState(window: BrowserWindow, fileName: string | null, d
 /** 安装/退出流程中止时撤销先前的关闭确认,恢复未保存拦截 */
 export function clearWindowCloseConfirmation(window: BrowserWindow): void {
   allowClose.delete(window)
+  if (!window.isDestroyed()) window.webContents.send('app:close-cancelled')
 }
 
 /** 请渲染进程执行一次保存,等待其回执 */
-function requestSave(window: BrowserWindow): Promise<boolean> {
+function requestSave(window: BrowserWindow, mode: CloseSaveMode = 'save'): Promise<boolean> {
+  const requestId = ++nextRequest
   return new Promise((resolve) => {
     const finish = (saved: boolean): void => {
       clearTimeout(timer)
       ipcMain.off('app:save-result', listener)
       resolve(saved)
     }
-    const listener = (_event: Electron.IpcMainEvent, saved: boolean): void => finish(saved)
+    const listener = (event: Electron.IpcMainEvent, saved: boolean, id: number): void => {
+      if (event.sender === window.webContents && id === requestId) finish(saved)
+    }
     const timer = setTimeout(() => finish(false), SAVE_TIMEOUT)
 
     ipcMain.on('app:save-result', listener)
-    window.webContents.send('app:save-request')
+    window.webContents.send('app:save-request', requestId, mode)
   })
 }
 
@@ -46,6 +53,21 @@ export async function confirmWindowCanClose(
   window: BrowserWindow,
   options: { detail?: string } = {}
 ): Promise<boolean> {
+  if (!docStates.has(window) || allowClose.has(window)) return true
+  if (confirming.has(window)) return false
+  confirming.add(window)
+  try {
+    if (!(await requestSave(window, 'check'))) return false
+    if (!(await confirmChanges(window, options.detail))) return false
+    allowClose.add(window)
+    return true
+  } finally {
+    confirming.delete(window)
+    if (!allowClose.has(window)) clearWindowCloseConfirmation(window)
+  }
+}
+
+async function confirmChanges(window: BrowserWindow, detail?: string): Promise<boolean> {
   const state = docStates.get(window)
   if (!state?.dirty) return true
 
@@ -55,15 +77,12 @@ export async function confirmWindowCanClose(
     defaultId: 0,
     cancelId: 2,
     message: `「${state.fileName ?? '未命名'}」有未保存的修改`,
-    detail: options.detail ?? '关闭前是否保存这些修改?'
+    detail: detail ?? '关闭前是否保存这些修改?'
   })
 
   if (response === 2) return false // 取消
 
-  if (response === 1) {
-    allowClose.add(window)
-    return true
-  }
+  if (response === 1) return true
 
   const saved = await requestSave(window)
   if (!saved) {
@@ -76,7 +95,6 @@ export async function confirmWindowCanClose(
     })
     return false
   }
-  allowClose.add(window)
   return true
 }
 
@@ -87,14 +105,12 @@ export function attachCloseGuard(window: BrowserWindow): void {
   window.on('close', (event) => {
     if (allowClose.has(window)) return
 
-    const state = docStates.get(window)
-    if (!state?.dirty) return
+    if (!docStates.has(window) || window.webContents.isCrashed()) return
 
     // 对话框是异步的,必须先阻止本次关闭,拿到结果后再决定
     event.preventDefault()
-
-    void (async () => {
-      if (await confirmWindowCanClose(window)) window.close()
-    })()
+    void confirmWindowCanClose(window).then(confirmed => {
+      if (confirmed && !window.isDestroyed()) window.close()
+    })
   })
 }

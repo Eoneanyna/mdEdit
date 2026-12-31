@@ -4,15 +4,17 @@
  * 编辑器只有一份实例;切标签时保存内容与位置,再恢复目标标签,
  * 避免为 10 个中等文档创建 10 份 Crepe/ProseMirror。
  */
-import { kindOf, type OpenedDocument, type ReadingProgress } from '@shared/ipc'
+import { kindOf, type ImageOrigins, type OpenedDocument, type ReadingProgress } from '@shared/ipc'
 import type { EditorHandle } from '../editor/editor'
 import type { DocumentInternalState, DocumentState, EditableKind } from '../state/document'
 import { MAX_TABS, TabStore, type TabState } from '../state/tabs'
 import { baseName, isPathInside } from '../utils/path'
 import { showCloseTabDialog } from '../ui/close-tab-dialog'
 import { restoreReadingProgress, type ReadingProgressTracker } from './reading-progress'
+import { SaveQueue } from './save-queue'
 
 export interface TabSnapshot {
+  restoreSession?: () => void
   document: DocumentInternalState
   markdown: string
   cursor: number
@@ -35,8 +37,8 @@ export interface TabManagerOptions {
   bar: HTMLElement
   progress: ReadingProgressTracker
   notify: (message: string) => void
-  save: () => Promise<boolean>
-  scheduleAutoSave?: () => void
+  save: (id: string) => Promise<boolean>
+  scheduleAutoSave?: (id: string) => void
   reportState?: (unsavedNames: string[]) => void
   /** 切换标签后清空查找状态;由宿主接到查找栏 */
   resetSearch?: () => void
@@ -45,17 +47,20 @@ export interface TabManagerOptions {
 }
 
 export interface TabManager {
+  saves: SaveQueue
   /** 打开或切换到指定文件;返回 true 表示已接管 */
   open: (filePath: string, restoreReading?: boolean) => Promise<boolean>
   activate: (id: string) => Promise<void>
   close: (id: string) => Promise<boolean>
+  prepareClose: () => Promise<boolean>
+  resumeAutoSave: () => void
   closeAllForWindow: () => Promise<boolean>
   next: () => Promise<void>
   previous: () => Promise<void>
   /** 保存、改名或外部变更后同步当前标签 */
   syncCurrent: () => void
   saveSnapshot: (id?: string) => SaveSnapshot | null
-  commitSave: (saved: SaveSnapshot, target: string, content: string) => boolean
+  commitSave: (saved: SaveSnapshot, target: string, content: string, pendingImages?: ImageOrigins) => boolean
   renamePath: (oldPath: string, newPath: string) => void
   deletePath: (path: string) => number
   keepLocalCopy: (filePath: string) => void
@@ -83,6 +88,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
   const { editor, doc, editorPane, bar, progress, notify } = options
   const store = new TabStore()
   const snapshots = new Map<string, TabSnapshot>()
+  const saves = new SaveQueue(report)
   let switching = false
 
   function currentRatio(): number {
@@ -108,7 +114,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
   function capture(): void {
     // 初始语法帮助及最后一个标签关闭后的空白页也能输入。切换前同步
     // 读取编辑器，防止延迟的内容变化事件晚于打开文件操作。
-    const markdown = editor.getMarkdown()
+    const markdown = doc.currentContent
     const state = doc.exportState()
     const dirty = !!state.detached || markdown !== state.baseline
     if (!store.activeId && dirty) store.add({ path: doc.path, name: doc.name, dirty })
@@ -118,6 +124,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
     // 切标签瞬间浏览器可能已把滚动位置归零;保留离开前记录过的比例
     const ratio = currentRatio() || existing?.ratio || 0
     snapshots.set(id, {
+      restoreSession: editor.captureSession?.(),
       document: state,
       markdown,
       cursor: editor.getCursor(),
@@ -125,11 +132,15 @@ export function createTabManager(options: TabManagerOptions): TabManager {
       kind: editor.getMode()
     })
     store.update(id, { dirty, name: doc.name, path: doc.path })
-    if (doc.path && dirty) options.scheduleAutoSave?.()
+    if (doc.path && dirty && !saves.isClosing(id)) options.scheduleAutoSave?.(id)
+  }
+
+  function report(): void {
+    options.reportState?.(store.tabs.filter(tab => tab.dirty || saves.busy(tab.id)).map(tab => tab.name))
   }
 
   function render(): void {
-    options.reportState?.(store.tabs.filter(tab => tab.dirty).map(tab => tab.name))
+    report()
     bar.replaceChildren(...store.tabs.map(tab => {
       const item = document.createElement('div')
       item.className = 'tab' + (tab.id === store.activeId ? ' is-active' : '')
@@ -177,7 +188,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
     if (snapshot.fromDisk && path) {
       doc.open({ path, name, content: rawContent, kind })
     } else {
-      doc.restoreState(snapshot.document, snapshot.markdown)
+      doc.restoreState(snapshot.document, snapshot.markdown, snapshot.restoreSession)
     }
     editor.setCursor(snapshot.cursor)
     restoreRatio(snapshot.ratio)
@@ -213,19 +224,22 @@ export function createTabManager(options: TabManagerOptions): TabManager {
     const choice = await showCloseTabDialog(tab.name)
     if (choice === 'cancel') return false
     if (choice === 'discard') return true
-    if (tab.id === store.activeId) return options.save()
-    // 非当前标签:先切过去再保存,保证保存的是这个标签
-    await activateTab(tab.id)
-    return options.save()
+    return options.save(tab.id)
   }
 
   async function closeTab(id: string): Promise<boolean> {
+    const closed = await saves.close(id, () => closeSettledTab(id))
+    if (!closed && store.tabs.some(tab => tab.id === id && tab.dirty && tab.path)) options.scheduleAutoSave?.(id)
+    return closed
+  }
+
+  async function closeSettledTab(id: string): Promise<boolean> {
     const target = store.tabs.find(tab => tab.id === id)
     if (!target) return true
     const dirty = id === store.activeId ? doc.dirty : target.dirty
     if (dirty) {
       const ok = await confirmDirty(target)
-      if (!ok) return false
+      if (!ok || saves.busy(id)) return false
     }
     const wasActive = id === store.activeId
     if (wasActive) {
@@ -269,12 +283,20 @@ export function createTabManager(options: TabManagerOptions): TabManager {
       notify(`最多同时打开 ${MAX_TABS} 个标签,请先关闭部分标签`)
       return true
     }
+    if (saves.reserved(filePath)) {
+      notify('该文件正在另存，请稍后打开')
+      return false
+    }
     const result = await window.api.readFile(filePath)
     if (!result.ok) {
       notify(`打开失败:${result.error}`)
       return true
     }
     const opened: OpenedDocument = result.value
+    if (saves.reserved(opened.path)) {
+      notify('该文件正在另存，请稍后打开')
+      return false
+    }
     const alreadyOpened = store.findPath(opened.path)
     if (alreadyOpened) {
       await activateTab(alreadyOpened.id)
@@ -338,18 +360,18 @@ export function createTabManager(options: TabManagerOptions): TabManager {
     }
     const key = id ?? store.activeId
     if (!key) return null
-    if (key === store.activeId) return { id: key, document: doc.exportState(), markdown: editor.getMarkdown() }
+    if (key === store.activeId) return { id: key, document: doc.exportState(), markdown: doc.currentContent }
     const snapshot = snapshots.get(key)
     return snapshot ? { id: key, document: { ...snapshot.document }, markdown: snapshot.markdown } : null
   }
 
-  function commitSave(saved: SaveSnapshot, target: string, content: string): boolean {
+  function commitSave(saved: SaveSnapshot, target: string, content: string, pendingImages?: ImageOrigins): boolean {
     const tab = store.tabs.find(item => item.id === saved.id)
     if (!tab || tab.path !== saved.document.path) return false
     const name = baseName(target)
     const kind = editableKindOf(name)
     if (tab.id === store.activeId) {
-      doc.markSaved(target, name, content, kind, saved.markdown)
+      doc.markSaved(target, name, content, kind, saved.markdown, pendingImages)
       store.update(tab.id, { path: target, name, dirty: doc.dirty })
       if (kind !== saved.document.kind) options.afterActivate()
     } else {
@@ -360,10 +382,12 @@ export function createTabManager(options: TabManagerOptions): TabManager {
         snapshot.kind = kind
         snapshot.fromDisk = true
       }
-      snapshot.document = { path: target, name, kind: snapshot.kind, rawContent: content, baseline: saved.markdown }
+      snapshot.document = { path: target, name, kind: snapshot.kind, rawContent: content, baseline: saved.markdown,
+        pendingImages, imageHistory: snapshot.document.imageHistory }
       store.update(tab.id, { path: target, name, dirty })
     }
     if (saved.document.path !== target) syncWatch()
+    if (tab.dirty) options.scheduleAutoSave?.(tab.id)
     render()
     return !tab.dirty
   }
@@ -393,7 +417,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
 
   function detach(tab: TabState): void {
     const name = tab.name.replace(/(\.[^.]+)?$/, '（本地草稿）$1')
-    const patch = { path: null, name, detached: true }
+    const patch = { path: null, name, detached: tab.path ?? undefined }
     if (tab.id === store.activeId) doc.restoreState({ ...doc.exportState(), ...patch })
     else Object.assign(snapshots.get(tab.id)!.document, patch)
     store.update(tab.id, { path: null, name, dirty: true })
@@ -446,20 +470,25 @@ export function createTabManager(options: TabManagerOptions): TabManager {
 
   async function closeAllForWindow(): Promise<boolean> {
     // 关窗拦截:逐个处理脏标签,但不移除标签本身(窗口马上要关)
+    await saves.settle()
     syncCurrent()
-    const original = store.activeId
-    try {
-      for (const tab of [...store.tabs]) {
-        if (!tab.dirty) continue
-        if (tab.id !== store.activeId) await activateTab(tab.id)
-        if (!doc.dirty) continue
-        // 关窗没有「放弃」选项:保存成功才继续,取消或失败都中止关闭
-        const ok = await options.save()
-        if (!ok) return false
-      }
-      return !doc.dirty && !store.tabs.some(tab => tab.dirty)
-    } finally {
-      if (original && original !== store.activeId) await activateTab(original)
+    for (const tab of [...store.tabs]) {
+      if (tab.dirty && !(await options.save(tab.id))) return false
+    }
+    return !doc.dirty && !store.tabs.some(tab => tab.dirty || saves.busy(tab.id))
+  }
+
+  async function prepareClose(): Promise<boolean> {
+    saves.windowClosing = true
+    await saves.settle()
+    syncCurrent()
+    return true
+  }
+
+  function resumeAutoSave(): void {
+    saves.windowClosing = false
+    for (const tab of store.tabs) {
+      if (tab.dirty && tab.path) options.scheduleAutoSave?.(tab.id)
     }
   }
 
@@ -492,7 +521,7 @@ export function createTabManager(options: TabManagerOptions): TabManager {
     render()
   }
 
-  return { open, activate: activateTab, close: closeTab, closeAllForWindow, next, previous, syncCurrent, addBlank, reload,
+  return { saves, open, activate: activateTab, close: closeTab, prepareClose, resumeAutoSave, closeAllForWindow, next, previous, syncCurrent, addBlank, reload,
     saveSnapshot, commitSave, renamePath, deletePath, keepLocalCopy,
     tabs: () => store.tabs, activeId: () => store.activeId, snapshotRatio: id => snapshots.get(id)?.ratio }
 }

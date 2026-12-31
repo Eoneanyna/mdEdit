@@ -26,11 +26,13 @@ export function wireAppEvents(options: AppEventsOptions): void {
   const { editor, doc, files, tabs, progress, notify } = options
 
   // 关窗前主进程请求保存,必须回执,否则它会一直等到超时
-  window.api.onSaveRequest(() => {
+  window.api.onCloseCancelled(() => tabs.resumeAutoSave())
+  window.api.onSaveRequest((requestId, mode) => {
     progress.remember()
-    void tabs.closeAllForWindow().then(
-      saved => window.api.replySaveResult(saved),
-      () => window.api.replySaveResult(false)
+    const result = mode === 'check' ? tabs.prepareClose() : tabs.closeAllForWindow()
+    void result.then(
+      saved => window.api.replySaveResult(saved, requestId),
+      () => window.api.replySaveResult(false, requestId)
     )
   })
 

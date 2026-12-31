@@ -4,10 +4,11 @@
 import { clearAllAiHistory, deleteSavedSession, emptySessions, exportSession, loadSessions, newSession, saveSessions, type SessionCollection } from './session'
 import { showPrompt } from '../ui/prompt'
 import type { AiPanelElements } from './panel-elements'
-import type { AiPanelState } from './panel-state'
+import type { AiPanelDeps, AiPanelState } from './panel-state'
 import type { PanelRenderer } from './panel-render'
 
 interface SessionControllerOptions {
+  exportContent: AiPanelDeps['exportContent']
   state: AiPanelState
   elements: AiPanelElements
   renderer: Pick<PanelRenderer, 'renderTurn'>
@@ -84,8 +85,8 @@ export function createSessionController(options: SessionControllerOptions): {
     elements.sessionExport.addEventListener('click', () => { void (async () => {
       try {
         const active = collection.sessions.find(s => s.id === collection.activeId)!
-        const path = await window.api.chooseSavePath(active.title.replace(/[\\/:*?"<>|]/g, '_') + '.md')
-        if (path) { const result = await window.api.writeFile(path, exportSession(active)); status.textContent = result.ok ? '会话已导出' : result.error }
+        const name = active.title.replace(/[\\/:*?"<>|]/g, '_') + '.md'
+        if (await options.exportContent(name, exportSession(active))) status.textContent = '会话已导出'
       } catch { status.textContent = '导出失败，请重试' }
     })() })
   }

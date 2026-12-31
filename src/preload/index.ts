@@ -81,8 +81,8 @@ const api: RendererApi = {
   readFile: (filePath: string): Promise<Result<OpenedDocument>> =>
     ipcRenderer.invoke('file:read', filePath),
 
-  writeFile: (filePath, content, expectedContent, scope) =>
-    ipcRenderer.invoke('file:write', filePath, content, expectedContent, scope),
+  writeFile: (filePath, content, expectedContent, context) =>
+    ipcRenderer.invoke('file:write', filePath, content, expectedContent, context),
 
   saveImage: (documentPath: string, data: Uint8Array, mime: string, stamp?: number) =>
     ipcRenderer.invoke('image:save', documentPath, data, mime, stamp),
@@ -157,10 +157,11 @@ const api: RendererApi = {
   onOpenRecent: (handler: (filePath: string) => void): (() => void) =>
     subscribe('menu:open-recent', handler),
 
-  onSaveRequest: (handler: () => void): (() => void) => subscribe('app:save-request', handler),
+  onSaveRequest: handler => subscribe('app:save-request', handler),
+  onCloseCancelled: handler => subscribe('app:close-cancelled', handler),
 
-  replySaveResult: (saved: boolean): void => {
-    ipcRenderer.send('app:save-result', saved)
+  replySaveResult: (saved, requestId) => {
+    ipcRenderer.send('app:save-result', saved, requestId)
   },
 
   watchFiles: (filePaths: string[]): void => {

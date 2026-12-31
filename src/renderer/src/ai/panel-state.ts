@@ -1,6 +1,7 @@
 import type { AiDocumentContext, AiPrivacySettings, AiSource, AiTurn } from '@shared/ipc'
 
 export interface AiPanelDeps {
+  exportContent: (name: string, content: string) => Promise<boolean>
   getWorkspace: () => Promise<string | null>
   getContext: (kind: 'document' | 'selection', allowUnsaved: boolean) => Promise<AiDocumentContext>
   revealContext: (source: AiSource) => Promise<void>

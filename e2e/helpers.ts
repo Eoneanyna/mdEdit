@@ -7,6 +7,13 @@ import { dirname, join, resolve } from 'node:path'
 // package.json 为 commonjs,Playwright 将 TS 转译为 CJS,用 __dirname 定位项目根
 const root = resolve(__dirname, '..')
 const MAIN = join(root, 'out', 'main', 'index.js')
+
+export async function chooseSavePath(app: ElectronApplication, path: string | null): Promise<void> {
+  await app.evaluate(({ dialog }, filePath) => {
+    Object.assign(dialog, { showSaveDialog: async () => ({ canceled: !filePath, filePath }) })
+  }, path)
+}
+
 export interface AppHarness {
   app: ElectronApplication
   win: Page
@@ -43,6 +50,10 @@ export interface PageHooks {
       next(): Promise<void>
     }
   }
+}
+
+declare global {
+  interface Window extends PageHooks {}
 }
 
 /** 测试进程内的定长等待 */

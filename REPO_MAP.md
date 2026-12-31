@@ -23,6 +23,8 @@
 - `update-checker.ts`：现有 GitHub Releases API 检查器，返回 `Result<UpdateCheckResult>`。
 - `app-version.ts`：打包后读 `app.getVersion()`，开发态回退 `package.json`。
 - `ipc/`：按领域注册 IPC；`ipc/guard.ts` 把异常收敛为 `Result`；`ipc/close-guard.ts` 处理未保存关闭确认。
+- `ipc/document-images.ts` 在跨目录另存时仅复制正文引用的本地图片，同名异图中止，失败回退本次新建资源。
+- `ipc/file-identity.ts` 核对已打开、在写文件的实际身份。`ipc/document-copy.ts` 同目录暂写再提交副本；冲突草稿只能创建新文件。
 - `workspace-search.ts` 与 `ipc/workspace.ts` 负责当前工作区文件名和正文搜索，限制遍历与读取量，支持取消。此路径独立于 AI 与 Python 检索服务。
 - `local-history.ts` 用内置 `node:sqlite` 保存草稿与保存前版本，数据库为 `userData/writing-history.sqlite`。`ipc/history.ts` 按渲染会话清理正常关闭的草稿，异常退出留待恢复。恢复副本必须独占创建。
 - `document-preview.ts` 依据 `shared/links.ts` 解析相对链接，在读取前校验工作区路径、真实路径、类型和大小。
@@ -39,6 +41,7 @@
 - `search/workspace-search.ts` 处理搜索模式、键盘选择、请求取消与定位。Markdown 定位复用 `editor/citation.ts`，纯文本定位走 `editor/plain-text-editor.ts`。
 - `app/menu-wiring.ts`：`MenuChannel` → 应用动作映射。
 - `app/tab-manager.ts`：多标签状态、切换快照、脏标签关闭/保存保护 `closeAllForWindow`。
+- `app/save-queue.ts` 按标签排队并预留写入路径，关窗等待保存与导出。`editor/markdown-session.ts` 保留 ProseMirror 状态和原文，`editor/plain-text-history.ts` 保存纯文本编辑记录，切换不产生撤销项。
 - `app/file-actions.ts` 处理打开、另存与导出。手动及自动保存按标签串行，通过 `saveSnapshot` 和 `commitSave` 关联内容与写盘回执，同路径写入由主进程检查磁盘原文。
 - `app/auto-save.ts` 按标签计时。外部冲突时 `tab-manager.keepLocalCopy` 解除路径关联。`history/drafts.ts` 追踪原路径与本机副本，`history/panel.ts` 提供差异预览、另存和设置，测试见 `e2e/local-history.spec.ts`。
 - `app/app-events.ts`：关窗保存请求、外部改动、二次打开文件与启动恢复。
@@ -53,6 +56,7 @@
 
 ### 共享层（`src/shared`）
 
+- `markdown-references.ts` 使用 remark 解析引用定义和实际使用的图片，供保存保真校验与另存资源复制共用。
 - `ipc.ts`：`MenuChannel`、`RendererApi`、文件/阅读进度/AI/自动更新类型、`Result<T>`、`TEST_HOOKS_FLAG`；含自动更新检查/选择/安装/取消/跳过/偏好/网络状态与 `UpdaterEvent` 推送契约。
 - `update.ts`：GitHub Releases 常量、语义版本解析/比较、Release 解析与更新判断、更新元数据校验（缺字段/版本未递增/当前平台无包/格式异常）及 Release 标签版本一致性检查。
 - `update-schedule.ts`：集中定义后台更新检查周期、失败退避序列与上限、更新日志保留条数/字节上限、旧缓存与半成品清理时限、开发态缓存目录名。

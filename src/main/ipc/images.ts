@@ -9,6 +9,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ipcMain, shell } from 'electron'
 import type { SavedImage } from '@shared/ipc'
+import { splitRelativeLink } from '@shared/links'
 import { guard } from './guard'
 
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -58,7 +59,7 @@ async function exists(target: string): Promise<boolean> {
 export async function imageFilePath(documentPath: string, relativePath: string): Promise<string> {
   if (/^[a-z]+:/i.test(relativePath)) throw new Error('只允许解析相对路径')
   const documentDir = resolve(dirname(documentPath))
-  const decoded = decodeURIComponent(relativePath)
+  const decoded = splitRelativeLink(relativePath).path
   const absolute = resolve(documentDir, decoded)
   if (!absolute.startsWith(documentDir + sep)) {
     throw new Error('图片路径必须位于文档所在目录内')
@@ -87,7 +88,7 @@ let writeQueue: Promise<unknown> = Promise.resolve()
 /** 每个文档目录只创建一次 assets/,避免首张图片把队列拖慢 */
 const assetsReady = new Set<string>()
 
-function serialize<T>(task: () => Promise<T>): Promise<T> {
+export function serializeImageWrite<T>(task: () => Promise<T>): Promise<T> {
   const next = writeQueue.then(task, task)
   writeQueue = next.then(() => undefined, () => undefined)
   return next
@@ -98,7 +99,7 @@ function serialize<T>(task: () => Promise<T>): Promise<T> {
  * 返回的文件名不含目录;relativePath 是相对文档目录的 POSIX 路径。
  */
 export async function saveImageFile(options: SaveImageOptions): Promise<SavedImage> {
-  return serialize(() => writeImageFile(options))
+  return serializeImageWrite(() => writeImageFile(options))
 }
 
 async function writeImageFile(options: SaveImageOptions): Promise<SavedImage> {

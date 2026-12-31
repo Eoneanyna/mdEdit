@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { launchApp, makeWorkspace, type AppHarness, type PageHooks } from './helpers'
+import { chooseSavePath, launchApp, makeWorkspace, type AppHarness, type PageHooks } from './helpers'
 
 type Hooks = PageHooks & { __actions: { setWorkspace(path: string): Promise<void> } }
 
@@ -12,12 +12,6 @@ test.afterEach(async () => {
   harness = undefined
   await current?.dispose()
 })
-
-async function chooseCopy(path: string): Promise<void> {
-  await harness!.app.evaluate(({ dialog }, filePath) => {
-    Object.assign(dialog, { showSaveDialog: async () => ({ canceled: false, filePath }) })
-  }, path)
-}
 
 test('强制结束后可找回两个草稿，预览差异后另存新文件，磁盘原件不变', async () => {
   test.setTimeout(90_000)
@@ -54,10 +48,10 @@ test('强制结束后可找回两个草稿，预览差异后另存新文件，�
   await win.locator('.history-entry').filter({ hasText: '原件.md' }).click()
   await expect(win.locator('#history-diff del')).toContainText('原文不能覆盖')
   await expect(win.locator('#history-diff ins')).toContainText('保留这份修改')
-  await chooseCopy(original)
+  await chooseSavePath(harness!.app, original)
   await win.locator('#history-restore').click()
   await expect(win.locator('#history-status')).toContainText('不同')
-  await chooseCopy(copy)
+  await chooseSavePath(harness!.app, copy)
   await win.locator('#history-restore').click()
   await expect(win.locator('#history-dialog')).toBeHidden()
   await expect(win.locator('.tab__label')).toContainText('恢复.md')
@@ -78,14 +72,21 @@ test('保存前版本保留原始字节，取消清空不影响记录，禁用�
     hooks.__editor.setMarkdown('新版本')
     await hooks.__actions.save()
   }, [dir, file])
-  await win.locator('#btn-history').click()
+  await win.getByRole('button', { name: '恢复草稿与历史版本' }).click({ timeout: 3000 })
   await expect(win.locator('#history-versions')).toHaveAttribute('aria-pressed', 'true')
   await expect(win.locator('#history-diff ins')).toContainText('一')
+  await expect(win.locator('#history-diff del')).toContainText('新版本')
+  await expect(win.locator('#history-hint')).toContainText('不会覆盖原文件')
+  await win.locator('#history-view').click()
+  await expect(win.locator('#history-diff')).toHaveText('一\n二\n')
+  await win.locator('#history-view').click()
+  await expect(win.locator('#history-diff del')).toContainText('新版本')
   const copy = join(dir, '上一版.txt')
-  await chooseCopy(copy)
+  await chooseSavePath(harness!.app, copy)
   await win.locator('#history-restore').click()
   await expect(win.locator('.tab__label').last()).toHaveText('上一版.txt')
   expect(readFileSync(copy, 'utf8')).toBe('一\r\n二\r\n')
+  expect(readFileSync(file, 'utf8')).toBe('新版本')
 
   await win.locator('#btn-history').click()
   await win.locator('#history-settings').click()

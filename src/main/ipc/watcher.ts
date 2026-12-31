@@ -9,6 +9,11 @@ import type { WebContents } from 'electron'
 let watcher: FSWatcher | null = null
 const watched = new Map<string, WebContents>()
 const lastWritten = new Map<string, string>()
+const owners = new WeakSet<WebContents>()
+
+export function watchedPaths(): string[] {
+  return [...watched.keys()]
+}
 
 export function noteOwnWrite(filePath: string, content: string): void {
   if (watched.has(filePath)) lastWritten.set(filePath, content)
@@ -21,7 +26,7 @@ export async function stopWatching(): Promise<void> {
   lastWritten.clear()
 }
 
-async function ensureWatcher(): Promise<void> {
+function ensureWatcher(): void {
   if (watcher) return
   watcher = watch([], { ignoreInitial: true })
   watcher.on('change', async (filePath) => {
@@ -42,8 +47,14 @@ async function ensureWatcher(): Promise<void> {
  * paths 为空数组或 null 时停止全部监听(最后一个标签关闭)。
  */
 export async function watchFiles(paths: string[] | null, sender: WebContents): Promise<void> {
-  await ensureWatcher()
+  ensureWatcher()
   if (!watcher) return
+  if (!owners.has(sender)) {
+    owners.add(sender)
+    sender.once('destroyed', () => {
+      if (watcher) void watchFiles(null, sender)
+    })
+  }
 
   const next = new Set(paths ?? [])
   // 先移除该窗口不再需要的路径;unwatch 与 add 同一路径并发会丢掉监听
@@ -55,7 +66,7 @@ export async function watchFiles(paths: string[] | null, sender: WebContents): P
     lastWritten.delete(filePath)
     removals.push(filePath)
   }
-  if (removals.length) await watcher.unwatch(removals)
+  if (removals.length) watcher.unwatch(removals)
   for (const filePath of next) {
     if (watched.get(filePath) === sender) continue
     watched.set(filePath, sender)

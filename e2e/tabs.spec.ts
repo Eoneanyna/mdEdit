@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readdirSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { launchApp, makeWorkspace, type AppHarness, type PageHooks } from './helpers'
 
@@ -77,7 +77,7 @@ test('一次粘贴三张图片按顺序落盘,重开文档仍显示', async () =
 
   // 1x1 PNG,三张不同颜色,按顺序写入 assets/
   const markdown = await win.evaluate(async () => {
-    const host = document.querySelector<HTMLElement>('.editor-pane')!
+    const host = document.querySelector<HTMLElement>('.ProseMirror')!
     const pixels = [
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -110,8 +110,11 @@ test('一次粘贴三张图片按顺序落盘,重开文档仍显示', async () =
 
   // 保存后重新打开,图片节点仍在
   expect(await win.evaluate(() => (window as unknown as PageHooks).__actions.save(false))).toBe(true)
+  await win.evaluate(() => window.__actions.tabs.close(window.__actions.tabs.list().find(tab => tab.path === window.__doc.path)!.id))
+  expect(await win.evaluate(() => window.__doc.path)).not.toBe(file)
   await win.evaluate((p: string) => (window as unknown as PageHooks).__actions.openPath(p), file)
   await expect.poll(() => win.locator('.milkdown-image-block img').count()).toBe(3)
+  expect(readdirSync(join(dir, 'assets'))).toHaveLength(3)
 })
 
 test('纯文本模式粘贴图片被拒绝,文本内容不变', async () => {

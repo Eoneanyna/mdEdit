@@ -3,7 +3,7 @@ import { DEFAULT_HISTORY_POLICY, RETENTION_DAYS, type HistoryEntry, type History
 import { el } from '../app/dom'
 import { icon } from '../ui/icons'
 import { lineDiff, renderDiff } from '../ui/text-diff'
-import { baseName } from '../utils/path'
+import { baseName, samePath } from '../utils/path'
 import type { createDraftTracker } from './drafts'
 
 interface HistoryPanelOptions {
@@ -17,11 +17,6 @@ interface HistoryPanelOptions {
 const date = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
 })
-
-/** Windows 上同一工作区可能有多个盘符大小写写法。 */
-function samePath(a: string | null, b: string | null): boolean {
-  return window.api.platform === 'win32' ? a?.toLowerCase() === b?.toLowerCase() : a === b
-}
 
 function displayPath({ path, scope }: HistoryEntry): string {
   if (!path) return '未指定保存位置'
@@ -56,7 +51,7 @@ export function createHistoryPanel(options: HistoryPanelOptions) {
       <section class="history-index" aria-label="历史列表">
         <div class="history-types" role="group" aria-label="历史类型">
           <button id="history-drafts">草稿</button>
-          <button id="history-versions">版本</button>
+          <button id="history-versions">保存前版本</button>
         </div>
         <input id="history-query" type="search" aria-label="筛选历史记录" placeholder="按文件名或路径筛选">
         <div id="history-entries"></div>
@@ -76,7 +71,7 @@ export function createHistoryPanel(options: HistoryPanelOptions) {
     <footer>
       <span id="history-status" role="status"></span>
       <button id="history-delete">删除记录</button>
-      <button id="history-restore" class="primary">另存副本…</button>
+      <button id="history-restore" class="primary">另存恢复副本…</button>
     </footer>
     <div class="history-confirm" hidden>
       <span></span><button id="history-no">取消</button><button id="history-yes">确认</button>
@@ -172,7 +167,8 @@ export function createHistoryPanel(options: HistoryPanelOptions) {
       const parts = lineDiff(disk.slice(offset, offset + limit), content.slice(offset, offset + limit))
       renderDiff(parts, diff)
     }
-    hint.textContent = tip || (content.length === 0 ? '此副本内容为空' : '')
+    const message = tip || (content.length === 0 ? '此副本内容为空' : '')
+    hint.textContent = [message, '核对内容后，选择「另存恢复副本」保存到新文件，不会覆盖原文件。'].filter(Boolean).join('。')
     remove.disabled = entry.live
     remove.title = entry.live ? '正在编辑的草稿请在标签中处理' : ''
     restore.disabled = false

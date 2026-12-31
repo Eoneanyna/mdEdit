@@ -1,4 +1,6 @@
-import type { OpenedDocument } from '@shared/ipc'
+import type { ImageOrigins, OpenedDocument } from '@shared/ipc'
+import { imageResourceKey } from '@shared/links'
+import { markdownReferences } from '@shared/markdown-references'
 import type { EditorHandle, EditorMode } from '../editor/editor'
 
 export interface DocumentSnapshot {
@@ -15,7 +17,9 @@ export interface DocumentInternalState {
   rawContent: string
   baseline: string
   /** 文件被删除或外部改动后保留的本地副本，另存之前不能视作已保存。 */
-  detached?: boolean
+  detached?: string
+  pendingImages?: ImageOrigins
+  imageHistory?: ReadonlySet<string>
 }
 
 export type DocumentListener = (snapshot: DocumentSnapshot) => void
@@ -24,6 +28,25 @@ const UNTITLED = '未命名.md'
 const UNTITLED_TEXT = '未命名.txt'
 
 export type EditableKind = Extract<EditorMode, 'markdown' | 'text'>
+
+export function remainingImageOrigins(
+  state: DocumentInternalState, content: string, latest: string, source?: string
+): ImageOrigins | undefined {
+  if (state.kind !== 'markdown' || (!source && !state.pendingImages)) return
+  const origins = new Map(state.pendingImages)
+  const key = (url: string) => imageResourceKey(url, window.api.platform === 'win32')
+  if (source) {
+    const history = new Set(state.imageHistory)
+    if (latest !== content) for (const url of markdownReferences(latest).images) history.add(url)
+    if (state.rawContent !== content) for (const url of markdownReferences(state.rawContent).images) history.add(url)
+    for (const url of history) {
+      if (!origins.has(key(url))) origins.set(key(url), source)
+    }
+  }
+  if (!origins.size) return
+  for (const url of markdownReferences(content).images) origins.delete(key(url))
+  return origins.size ? [...origins] : undefined
+}
 
 /**
  * 当前文档的状态机:路径、未保存标记,以及与编辑器内容的同步。
@@ -37,7 +60,8 @@ export class DocumentState {
   #kind: EditableKind = 'markdown'
   #rawContent: string
   #baseline: string
-  #detached = false
+  #detached?: string
+  #pendingImages?: ImageOrigins
   #dirty = false
   #listeners: DocumentListener[] = []
 
@@ -50,13 +74,22 @@ export class DocumentState {
     this.#name = initialName
     this.#kind = initialKind
     editor.setMode(initialKind)
-    this.#rawContent = editor.getMarkdown()
+    this.#rawContent = this.currentContent
     this.#baseline = this.#rawContent
     editor.onChange(() => this.#recompute())
   }
 
   get path(): string | null {
     return this.#path
+  }
+
+  get pendingImages(): ImageOrigins | undefined {
+    return this.#pendingImages
+  }
+
+  imagePath(url: string): string | null {
+    const key = imageResourceKey(url, window.api.platform === 'win32')
+    return this.#pendingImages?.find(([name]) => name === key)?.[1] ?? this.#path ?? this.#detached ?? null
   }
 
   get name(): string {
@@ -75,14 +108,18 @@ export class DocumentState {
     return this.#rawContent
   }
 
+  get currentContent(): string {
+    return this.editor.getMarkdown('source')
+  }
+
   get dirty(): boolean {
     // 编辑器变更通知可能延迟；发送上下文、切换文件等操作必须读取即时状态。
-    return this.#detached || this.editor.getMarkdown() !== this.#baseline
+    return !!this.#detached || this.currentContent !== this.#baseline
   }
 
   /** 保存时使用的内容：没有实际编辑时原样回写磁盘字节，避免序列化改写 */
   contentForSave(): string {
-    const current = this.editor.getMarkdown()
+    const current = this.currentContent
     return current === this.#baseline ? this.#rawContent : current
   }
 
@@ -98,21 +135,25 @@ export class DocumentState {
       kind: this.#kind,
       rawContent: this.#rawContent,
       baseline: this.#baseline,
-      detached: this.#detached
+      detached: this.#detached,
+      imageHistory: this.#kind === 'markdown' ? this.editor.imageHistory?.() : undefined,
+      pendingImages: this.#pendingImages
     }
   }
 
-  restoreState(state: DocumentInternalState, markdown?: string): void {
+  restoreState(state: DocumentInternalState, markdown?: string, restoreSession?: () => void): void {
     this.#path = state.path
+    this.#detached = state.detached
+    this.#pendingImages = state.pendingImages
     if (markdown !== undefined) {
       this.editor.setMode(state.kind)
-      this.editor.setMarkdown(markdown)
+      if (restoreSession) restoreSession()
+      else this.editor.setMarkdown(markdown, true)
     }
     this.#name = state.name
     this.#kind = state.kind
     this.#rawContent = state.rawContent
     this.#baseline = state.baseline
-    this.#detached = !!state.detached
     this.#dirty = this.dirty
     this.#emit()
   }
@@ -121,13 +162,14 @@ export class DocumentState {
   open(doc: OpenedDocument): void {
     const kind: EditableKind = doc.kind === 'text' ? 'text' : 'markdown'
     this.#path = doc.path
+    this.#detached = undefined
+    this.#pendingImages = undefined
     this.editor.setMode(kind)
-    this.editor.setMarkdown(doc.content)
+    this.editor.setMarkdown(doc.content, true)
     this.#kind = kind
     this.#name = doc.name
     this.#rawContent = doc.content
-    this.#detached = false
-    this.#baseline = this.editor.getMarkdown()
+    this.#baseline = this.currentContent
     this.#dirty = false
     this.#emit()
   }
@@ -136,12 +178,13 @@ export class DocumentState {
   reset(template = '', kind: EditableKind = 'markdown'): void {
     this.#path = null
     this.editor.setMode(kind)
-    this.editor.setMarkdown(template)
+    this.editor.setMarkdown(template, true)
     this.#kind = kind
     this.#name = kind === 'text' ? UNTITLED_TEXT : UNTITLED
     this.#rawContent = template
-    this.#detached = false
-    this.#baseline = this.editor.getMarkdown()
+    this.#detached = undefined
+    this.#pendingImages = undefined
+    this.#baseline = this.currentContent
     this.#dirty = false
     this.#emit()
   }
@@ -157,8 +200,8 @@ export class DocumentState {
       const content = this.#rawContent
       this.#kind = nextKind
       this.editor.setMode(nextKind)
-      this.editor.setMarkdown(content)
-      this.#baseline = this.editor.getMarkdown()
+      this.editor.setMarkdown(content, true)
+      this.#baseline = this.currentContent
     }
     this.#path = newPath
     this.#name = newName
@@ -171,21 +214,23 @@ export class DocumentState {
     name: string,
     content: string,
     kind: EditableKind = this.#kind,
-    savedMarkdown = this.editor.getMarkdown()
+    savedMarkdown = this.currentContent,
+    pendingImages?: ImageOrigins
   ): void {
     // 磁盘上是发起保存时的版本，等待写入期间新增的文字仍需保存。
-    const changed = this.editor.getMarkdown() !== savedMarkdown
+    const changed = this.currentContent !== savedMarkdown
     this.#path = path
     this.#name = name
     if (!changed && kind !== this.#kind) {
       this.#kind = kind
       this.editor.setMode(kind)
-      this.editor.setMarkdown(content)
-      savedMarkdown = this.editor.getMarkdown()
+      this.editor.setMarkdown(content, true)
+      savedMarkdown = this.currentContent
     }
     this.#rawContent = content
+    this.#detached = undefined
+    this.#pendingImages = pendingImages
     this.#baseline = savedMarkdown
-    this.#detached = false
     this.#dirty = changed
     this.#emit()
   }

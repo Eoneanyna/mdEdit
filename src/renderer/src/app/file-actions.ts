@@ -3,14 +3,15 @@
  * 所有路径变化都经过 DocumentState,保证脏标记与模式切换一致。
  */
 
-import { FILE_CONFLICT, kindOf } from '@shared/ipc'
+import { FILE_CONFLICT, kindOf, type FileWriteContext } from '@shared/ipc'
+import { losesReferences } from '@shared/markdown-references'
 import { markdownToText } from '../convert/md-to-text'
 import { textToMarkdown } from '../convert/text-to-md'
 import type { EditorHandle } from '../editor/editor'
 import type { FileTree } from '../sidebar/tree'
-import type { DocumentState } from '../state/document'
-import { baseName, dirName, isPathInside } from '../utils/path'
-import type { TabManager } from './tab-manager'
+import { remainingImageOrigins, type DocumentState } from '../state/document'
+import { baseName, dirName, isPathInside, samePath } from '../utils/path'
+import type { SaveSnapshot, TabManager } from './tab-manager'
 
 export interface FileActionsOptions {
   editor: EditorHandle
@@ -26,9 +27,10 @@ export interface FileActionsOptions {
 export interface FileActions {
   openPath: (filePath: string, skipConfirm?: boolean, restoreReading?: boolean) => Promise<void>
   openWithWorkspace: (filePath: string, restoreReading?: boolean) => Promise<void>
-  save: (forceDialog?: boolean) => Promise<boolean>
+  save: (forceDialog?: boolean, id?: string) => Promise<boolean>
   autoSave: (id: string) => Promise<boolean>
   exportAs: (target: 'text' | 'markdown') => Promise<void>
+  exportContent: (name: string, content: string) => Promise<boolean>
 }
 
 export function createFileActions(options: FileActionsOptions): FileActions {
@@ -55,17 +57,17 @@ export function createFileActions(options: FileActionsOptions): FileActions {
   }
 
   // 同一标签的手动与自动保存串行。排到队首时重新获取该标签的最新基线。
-  const pending = new Map<string, Promise<boolean>>()
-  function save(forceDialog = false, autoId?: string): Promise<boolean> {
-    const id = autoId ?? tabs.activeId() ?? tabs.saveSnapshot()?.id
-    if (!id) return Promise.resolve(false)
-    const previous = pending.get(id)
-    const run = () => writeTab(id, forceDialog, !!autoId)
-    const task = (previous ? previous.then(run, run) : run()).finally(() => {
-      if (pending.get(id) === task) pending.delete(id)
-    })
-    pending.set(id, task)
-    return task
+  function save(forceDialog = false, id = tabs.activeId() ?? tabs.saveSnapshot()?.id, auto = false): Promise<boolean> {
+    if (!id || (auto && tabs.saves.isClosing(id))) return Promise.resolve(false)
+    return tabs.saves.enqueue(id, () => writeTab(id, forceDialog, auto))
+  }
+
+  function available(target: string, owner?: string): boolean {
+    if (tabs.saves.reserved(target) || tabs.tabs().some(tab => tab.id !== owner && tab.path && samePath(tab.path, target))) {
+      notify('目标文件正在保存或已在其他标签中打开，请选择不同的路径')
+      return false
+    }
+    return true
   }
 
   async function writeTab(id: string, forceDialog: boolean, auto: boolean): Promise<boolean> {
@@ -80,22 +82,42 @@ export function createFileActions(options: FileActionsOptions): FileActions {
       target = await window.api.chooseSavePath(state.name)
       if (!target) return false
       if (!tabs.tabs().some(tab => tab.id === id && tab.path === state.path)) return false
-      if (tabs.tabs().some(tab => tab.id !== id && tab.path === target)) {
-        notify('目标文件已在其他标签中打开，请选择不同的路径')
-        return false
-      }
+      if (state.path && samePath(state.path, target)) target = state.path
     }
+    if (state.detached && samePath(target, state.detached)) {
+      notify('本地草稿不能覆盖原件，请另存为新文件')
+      return false
+    }
+    if (!available(target, id)) return false
+    const path = target
+    return tabs.saves.write(path, () => persist(saved, path, content, auto))
+  }
+
+  async function persist(saved: SaveSnapshot, target: string, content: string, auto: boolean): Promise<boolean> {
+    const { id, document: state } = saved
     const expected = target === state.path ? state.rawContent : undefined
+    const lost = content !== state.rawContent && state.kind === 'markdown' && losesReferences(state.rawContent, content)
+    if (lost && expected !== undefined) {
+      notify('无法保留原文中的引用格式，已停止覆盖。请另存编辑稿并核对原文。')
+      return false
+    }
     const scope = options.historyScope?.(id, target)
-    const result = scope === undefined ? await window.api.writeFile(target, content, expected)
-      : await window.api.writeFile(target, content, expected, scope)
+    const source = state.path ?? state.detached
+    const imageSource = source && state.kind === 'markdown' && dirName(source) !== dirName(target) ? source : undefined
+    const context: FileWriteContext | undefined = imageSource || state.detached || state.pendingImages
+      ? { kind: 'copy', imageSource, pendingImages: state.pendingImages, exclusive: !!state.detached, scope } : scope
+    const result = context === undefined ? await window.api.writeFile(target, content, expected)
+      : await window.api.writeFile(target, content, expected, context)
     if (!result.ok) {
-      if (result.error === FILE_CONFLICT) tabs.keepLocalCopy(target)
+      if (result.error === FILE_CONFLICT && tabs.tabs().some(tab => tab.id === id && tab.path === target)) tabs.keepLocalCopy(target)
       else notify(`保存失败:${result.error}`)
       return false
     }
-    const complete = tabs.commitSave(saved, target, content)
-    if (complete && !auto) notify(`已保存 ${baseName(target)}${kindOf(baseName(target)) === 'text' ? '（纯文本）' : ''}`)
+    const latest = imageSource ? tabs.saveSnapshot(id)?.markdown : undefined
+    const pending = remainingImageOrigins(state, content, latest ?? content, imageSource)
+    const complete = tabs.commitSave(saved, target, content, pending)
+    if (lost) notify('另存的编辑稿未保留全部引用格式，请核对原文')
+    else if (complete && !auto) notify(`已保存 ${baseName(target)}${kindOf(baseName(target)) === 'text' ? '（纯文本）' : ''}`)
     if (target !== state.path && isPathInside(tree.rootPath, target)) await tree.refresh()
     // 另存后刷新目录期间仍可能输入或切换标签，不能用过期回执放行关闭。
     return complete && (id === tabs.activeId() ? !doc.dirty : tabs.tabs().some(tab => tab.id === id && !tab.dirty))
@@ -115,18 +137,35 @@ export function createFileActions(options: FileActionsOptions): FileActions {
     // 换扩展名而不是往后追加,免得出现 讲义.md.txt
     const stem = doc.name.replace(/\.[^.\/]+$/, '')
     const suffix = target === 'text' ? '.txt' : '.md'
-    const savePath = await window.api.chooseSavePath(stem + suffix)
-    if (!savePath) return
-
-    const result = await window.api.writeFile(savePath, content)
-    if (!result.ok) {
-      notify(`导出失败:${result.error}`)
-      return
-    }
-    notify(`已导出 ${baseName(savePath)}`)
-    // 导出目标可能落在工作区内,刷新让它出现在树上
-    if (tree.rootPath && savePath.startsWith(tree.rootPath)) await tree.refresh()
+    await exportContent(stem + suffix, content)
   }
 
-  return { openPath, openWithWorkspace, save, autoSave: id => save(false, id), exportAs }
+  function exportContent(name: string, content: string): Promise<boolean> {
+    const owner = tabs.activeId()
+    const original = doc.exportState()
+    return tabs.saves.export(async () => {
+      const path = await window.api.chooseSavePath(name)
+      if (!path || !available(path)) return false
+      const current = owner ? tabs.saveSnapshot(owner)?.document : undefined
+      const detached = original.detached ?? current?.detached
+      if (samePath(path, original.path) || (detached && samePath(path, detached))) {
+        notify('本地草稿不能覆盖原件，请另存为新文件')
+        return false
+      }
+      return tabs.saves.write(path, async () => {
+        const result = detached || (original.path && original.path !== current?.path)
+          ? await window.api.writeFile(path, content, undefined, { kind: 'copy', exclusive: true })
+          : await window.api.writeFile(path, content)
+        if (!result.ok) {
+          notify(`导出失败:${result.error}`)
+          return false
+        }
+        notify(`已导出 ${baseName(path)}`)
+        if (isPathInside(tree.rootPath, path)) await tree.refresh()
+        return true
+      })
+    })
+  }
+
+  return { openPath, openWithWorkspace, save, autoSave: id => save(false, id, true), exportAs, exportContent }
 }

@@ -1,14 +1,16 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { ipcMain } from 'electron'
-import { FILE_CONFLICT, type OpenedDocument, isEditableKind, kindOf } from '@shared/ipc'
+import { FILE_CONFLICT, type FileWriteContext, type OpenedDocument, isEditableKind, kindOf } from '@shared/ipc'
 import { buildAppMenu } from '../menu'
 import * as store from '../store'
 import { pickOnePath, showSaveDialog } from './dialogs'
 import { guard } from './guard'
 import { noteOwnWrite } from './watcher'
-import type { HistoryScope } from '@shared/history'
 import { recordVersion } from './history'
+import { withDocumentImages } from './document-images'
+import { openedPath, withWriteTarget } from './file-identity'
+import { writeDocumentCopy } from './document-copy'
 
 /** 供对话框使用的可编辑类型过滤器 */
 const EDITABLE_FILTERS = [
@@ -44,25 +46,28 @@ export function registerFileIpc(): void {
     return result.filePath
   })
 
-  ipcMain.handle('file:read', (_event, filePath: string) => guard(() => openDocument(filePath)))
+  ipcMain.handle('file:read', (_event, filePath: string) => guard(async () => openDocument(await openedPath(filePath))))
 
-  ipcMain.handle('file:write', ({ sender }, filePath: string, content: string, expectedContent?: string, scope?: HistoryScope) =>
-    guard(async () => {
-      // 文件监听可能晚于自动保存。原地保存先核对打开或上次落盘时的原文。
-      if (expectedContent !== undefined) {
-        const disk = await readFile(filePath, 'utf-8').catch((error: NodeJS.ErrnoException) => {
-          if (error.code === 'ENOENT') throw new Error(FILE_CONFLICT)
-          throw error
-        })
-        if (disk !== expectedContent && disk !== content) throw new Error(FILE_CONFLICT)
-        if (disk !== content) recordVersion(sender, filePath, disk, scope)
-      }
-      // 先登记内容,避免自身的写入被文件监听当成外部改动
-      noteOwnWrite(filePath, content)
-      await writeFile(filePath, content, 'utf-8')
+  ipcMain.handle('file:write', ({ sender }, filePath: string, content: string, expectedContent?: string, context?: FileWriteContext) =>
+    guard(() => withWriteTarget(filePath, expectedContent === undefined, async () => {
+      const { imageSource, scope, pendingImages, exclusive } = context && typeof context === 'object' ? context : { scope: context }
+      await withDocumentImages(imageSource, filePath, content, async copying => {
+        if (expectedContent !== undefined) {
+          const disk = await readFile(filePath, 'utf-8').catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') throw new Error(FILE_CONFLICT)
+            throw error
+          })
+          if (disk !== expectedContent && disk !== content) throw new Error(FILE_CONFLICT)
+          if (disk !== content) recordVersion(sender, filePath, disk, scope)
+        }
+        noteOwnWrite(filePath, content)
+        if (expectedContent === undefined || copying) {
+          await writeDocumentCopy(filePath, content, exclusive)
+        } else await writeFile(filePath, content, 'utf-8')
+      }, pendingImages)
       store.pushRecentFile(filePath)
       buildAppMenu()
       return null
-    })
+    }))
   )
 }

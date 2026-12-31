@@ -19,7 +19,8 @@ function setup() {
     saveSnapshot: id => {
       const tab = list.find(row => row.id === id)!
       return { id: tab.id, markdown: texts.get(tab.id)!, document: {
-        kind: 'markdown', name: tab.name, path: tab.path, baseline: '', rawContent: '', detached: !tab.path && !!tab.name.includes('冲突')
+        kind: 'markdown', name: tab.name, path: tab.path, baseline: '', rawContent: '',
+        detached: !tab.path && tab.name.includes('冲突') ? '/one/甲.md' : undefined
       } }
     }
   }, () => root, vi.fn())

@@ -55,7 +55,7 @@ function setup() {
     writeFile
   } as unknown as RendererApi
   const doc = new DocumentState(editor, '未命名.md')
-  const save = vi.fn(async () => true)
+  const save = vi.fn(async (_id: string) => true)
   const resetSearch = vi.fn()
   const reportState = vi.fn()
   const notify = vi.fn()
@@ -85,6 +85,95 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
+it('无法保留原文定义时不覆盖原稿，仍可另存编辑稿', async () => {
+  const { tab, editor, files, doc, notify, writeFile } = setup()
+  window.api.readFile = async path => ({
+    ok: true, value: { path, name: '甲.md', kind: 'markdown', content: '正文\n\n[备用]: /later\n' }
+  })
+  await tab.open('/甲.md', false)
+  editor.setMarkdown('正文改动\n')
+  expect(await files.autoSave(tab.activeId()!)).toBe(false)
+  expect(writeFile).not.toHaveBeenCalled()
+  expect(doc.dirty).toBe(true)
+  expect(notify).toHaveBeenCalledWith(expect.stringContaining('另存'))
+  window.api.chooseSavePath = async () => '/副本.md'
+  expect(await files.save(true)).toBe(true)
+  expect(writeFile).toHaveBeenCalledWith('/副本.md', '正文改动\n', undefined)
+})
+
+it.each(['https://example.org', '<>'])('即使备用定义仍在也不得静默把引用式链接改成行内：%s', async url => {
+  const { tab, editor, files, writeFile } = setup()
+  const content = `[链接][doc] 第一段\n\n[更多][doc]\n\n[doc]: ${url}\n`
+  window.api.readFile = async path => ({
+    ok: true, value: { path, name: '甲.md', kind: 'markdown', content }
+  })
+  await tab.open('/甲.md', false)
+  editor.setMarkdown(content.replace('[链接][doc] 第一段', `[链接](${url}) 修改`))
+  expect(await files.save()).toBe(false)
+  expect(writeFile).not.toHaveBeenCalled()
+})
+
+it('关闭确认未结束时到期的自动保存不能抢先写入，取消后允许继续保存', async () => {
+  const { tab, editor, files, writeFile } = setup()
+  await tab.open('/甲.md', false)
+  editor.setMarkdown('不要写入\n')
+  let cancel!: () => void
+  dialog.showCloseTabDialog.mockImplementation(() => new Promise(resolve => { cancel = () => resolve('cancel') }))
+  const id = tab.tabs()[0].id
+  const closing = tab.close(id)
+  expect(await files.autoSave(id)).toBe(false)
+  expect(writeFile).not.toHaveBeenCalled()
+  cancel()
+  expect(await closing).toBe(false)
+  expect(await files.autoSave(id)).toBe(true)
+})
+
+it('导出不能覆盖另一个已打开的标签', async () => {
+  const { tab, files, writeFile } = setup()
+  await tab.open('/甲.txt', false)
+  await tab.open('/乙.md', false)
+  window.api.chooseSavePath = async () => '/甲.txt'
+  await files.exportAs('text')
+  expect(writeFile).not.toHaveBeenCalled()
+})
+
+it('导出等待选址期间发生冲突并切换标签，仍保护发起导出的原件', async () => {
+  const { tab, files, writeFile, editor } = setup()
+  await tab.open('/甲.md', false)
+  editor.setMarkdown('本地改动\n')
+  let choose!: () => void
+  window.api.chooseSavePath = () => new Promise(resolve => { choose = () => resolve('/甲.md') })
+  const exporting = files.exportAs('markdown')
+  tab.keepLocalCopy('/甲.md')
+  await tab.open('/乙.md', false)
+  choose()
+  await exporting
+  expect(writeFile).not.toHaveBeenCalled()
+})
+
+it('关窗等待导出选址及写盘结束，并拒绝关闭期间新导出', async () => {
+  const { tab, files, writeFile } = setup()
+  await tab.open('/甲.md', false)
+  const events: string[] = []
+  let choose!: () => void
+  let finish!: () => void
+  const dialog = vi.fn(() => new Promise<string>(resolve => { choose = () => resolve('/导出.txt') }))
+  window.api.chooseSavePath = dialog
+  writeFile.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => { events.push('写入'); resolve({ ok: true, value: null }) }
+  }))
+  const exporting = files.exportAs('text')
+  const closing = tab.prepareClose().then(() => { events.push('关窗') })
+  choose()
+  await vi.waitFor(() => expect(writeFile).toHaveBeenCalledOnce())
+  expect.soft(events).toEqual([])
+  finish()
+  await Promise.all([exporting, closing])
+  expect(events).toEqual(['写入', '关窗'])
+  await files.exportAs('text')
+  expect(dialog).toHaveBeenCalledOnce()
+})
+
 it('初始无标签以及关完标签后的编辑都能保留，并覆盖编辑器延迟通知的情况', async () => {
   const { tab, editor } = setup()
   expect(tab.tabs()).toHaveLength(0)
@@ -107,7 +196,7 @@ it('后台未保存文档参与关窗检查，活动标签保持原样', async (
   await tab.open('/乙.md', false)
   expect(doc.dirty).toBe(false)
   expect(reportState).toHaveBeenLastCalledWith(['甲.md'])
-  save.mockImplementation(() => files.save())
+  save.mockImplementation(id => files.save(false, id))
   expect(await tab.closeAllForWindow()).toBe(true)
   expect(save).toHaveBeenCalledTimes(1)
   expect(reportState).toHaveBeenLastCalledWith([])
@@ -153,7 +242,9 @@ it('后台冲突会解除自动保存绑定，原路径仍可打开，草稿可�
   expect(await files.save()).toBe(true)
   expect(doc.path).toBe('/副本.md')
   expect(doc.dirty).toBe(false)
-  expect(writeFile).toHaveBeenCalledWith('/副本.md', '本地\n', undefined)
+  expect(writeFile).toHaveBeenCalledWith('/副本.md', '本地\n', undefined, {
+    kind: 'copy', exclusive: true, imageSource: undefined, scope: undefined
+  })
 })
 
 it('写盘时发现磁盘已变，保留内容为本地草稿', async () => {
@@ -208,6 +299,49 @@ it('自动保存计时按标签独立运行，关闭自动保存时取消全部�
   auto.setEnabled(false)
   await vi.advanceTimersByTimeAsync(3000)
   expect(writeFile).toHaveBeenCalledTimes(1)
+})
+
+it('另存写入未结束时不允许关闭或从另一标签抢占同一目标', async () => {
+  const { tab, files, writeFile, doc, reportState } = setup()
+  await tab.open('/甲.md', false)
+  const first = tab.tabs()[0]
+  window.api.chooseSavePath = async () => '/副本.md'
+  let finish!: () => void
+  writeFile.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ok: true, value: null })
+  }))
+  const saving = files.save(true)
+  await vi.waitFor(() => expect(writeFile).toHaveBeenCalledOnce())
+  await tab.open('/乙.md', false)
+  const closing = tab.close(first.id)
+  await Promise.resolve()
+  expect(tab.tabs()).toContain(first)
+  expect(reportState).toHaveBeenLastCalledWith(['甲.md'])
+  expect(await files.save(true)).toBe(false)
+  expect(writeFile).toHaveBeenCalledOnce()
+  finish()
+  expect(await saving).toBe(true)
+  expect(await closing).toBe(true)
+  expect(doc.path).toBe('/乙.md')
+  expect(tab.tabs()).toHaveLength(1)
+})
+
+it('写入中撤回至旧基线后关窗，必须按新磁盘基线补存撤回内容', async () => {
+  const { tab, editor, save, files, writeFile } = setup()
+  await tab.open('/甲.md', false)
+  save.mockImplementation(id => files.save(false, id))
+  let finish!: () => void
+  writeFile.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ok: true, value: null })
+  }))
+  editor.setMarkdown('第一版\n')
+  const writing = files.autoSave(tab.activeId()!)
+  editor.setMarkdown('原文\n')
+  const closing = tab.closeAllForWindow()
+  finish()
+  await writing
+  expect(await closing).toBe(true)
+  expect(writeFile).toHaveBeenLastCalledWith('/甲.md', '原文\n', '第一版\n')
 })
 
 it('aborts closing a dirty tab when the dialog is cancelled', async () => {

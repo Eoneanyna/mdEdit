@@ -1,8 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import * as imageWrites from './images'
 import { MAX_IMAGE_BYTES, extensionOf, imageFilePath, saveImageFile, stampOf, stemOf } from './images'
+import { withDocumentImages } from './document-images'
 
 const roots: string[] = []
 
@@ -13,7 +15,54 @@ function workspace(): string {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+it('同目录两份副本使用同一资源，第一份写入失败不能删掉第二份已复用的图片', async () => {
+  const queued = vi.spyOn(imageWrites, 'serializeImageWrite')
+  const root = workspace()
+  const source = join(root, '原稿.md')
+  const target = join(root, 'copies')
+  mkdirSync(target)
+  writeFileSync(join(root, '共享.png'), '图片')
+  const content = '![图](共享.png)'
+  let started!: () => void
+  const writing = new Promise<void>(resolve => { started = resolve })
+  let finish!: () => void
+  const hold = new Promise<void>(resolve => { finish = resolve })
+  const failure = new Error('注入写盘失败')
+  const first = withDocumentImages(source, join(target, '甲.md'), content, async () => {
+    started()
+    await hold
+    throw failure
+  })
+  await writing
+  const second = withDocumentImages(source, join(target, '乙.md'), content, async () => {
+    writeFileSync(join(target, '乙.md'), content)
+  })
+  expect.soft(queued).toHaveBeenCalledTimes(2)
+  expect.soft(existsSync(join(target, '乙.md'))).toBe(false)
+  finish()
+  await expect(first).rejects.toBe(failure)
+  await second
+  expect(readFileSync(join(target, '共享.png'), 'utf8')).toBe('图片')
+})
+
+it('复制中途缺图时回滚本次新资源和空目录，不碰现有资源和正文', async () => {
+  const root = workspace()
+  const source = join(root, '原稿.md')
+  const target = join(root, 'copies')
+  mkdirSync(target)
+  mkdirSync(join(root, 'assets'))
+  writeFileSync(join(root, 'assets', '图.png'), '图片')
+  writeFileSync(join(target, '旧.png'), '旧图')
+  const file = join(target, '副本.md')
+  const content = '![图](assets/图.png)\n\n![缺失](missing.png)'
+  await expect(withDocumentImages(source, file, content, async () => writeFileSync(file, content))).rejects.toThrow('不存在')
+  expect(existsSync(file)).toBe(false)
+  expect(existsSync(join(target, 'assets'))).toBe(false)
+  expect(readFileSync(join(target, '旧.png'), 'utf8')).toBe('旧图')
 })
 
 it('maps MIME types to extensions and falls back to png', () => {
@@ -84,6 +133,7 @@ it('resolves an asset relative to the document and blocks escapes', async () => 
   writeFileSync(target, '', 'utf-8')
 
   expect(await imageFilePath(document, 'assets/%E5%9B%BE%20%E7%89%87.png')).toBe(target)
+  expect(await imageFilePath(document, 'assets/%E5%9B%BE%20%E7%89%87.png?v=1#image')).toBe(target)
   await expect(imageFilePath(document, '../secret.png')).rejects.toThrow('文档所在目录内')
   await expect(imageFilePath(document, 'file:///etc/passwd')).rejects.toThrow('相对路径')
   await expect(imageFilePath(document, 'assets/missing.png')).rejects.toThrow('图片文件不存在')

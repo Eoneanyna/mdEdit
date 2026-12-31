@@ -9,6 +9,7 @@ export interface HistoryPolicy {
 }
 export const DEFAULT_HISTORY_POLICY: HistoryPolicy = { enabled: true, days: 30 }
 export const HISTORY_MAX_BYTES = 8 * 1024 * 1024
+export const TEXT_UNDO_DEPTH = 100
 
 export interface HistoryDocument {
   scope: HistoryScope

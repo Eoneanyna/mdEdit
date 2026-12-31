@@ -6,6 +6,8 @@
  * 这里只处理 Markdown 源码行,不依赖 DOM,便于独立测试。
  */
 
+import { markdownParser } from '@shared/markdown-references'
+
 export interface HeadingInfo {
   level: number
   text: string
@@ -22,55 +24,37 @@ interface SplitDocument {
   /** 正文行,末尾空行已剥离 */
   body: string[]
   /** 末尾空行,移动正文后原样拼回,保证文档仍以换行结尾 */
-  tail: string[]
+  tail: string
+  newline: string
 }
 
 function splitDocument(markdown: string): SplitDocument {
-  const lines = markdown.split('\n')
+  const lines = markdown.split(/(?<=\n)/)
   let end = lines.length
   while (end > 0 && lines[end - 1]!.trim() === '') end--
-  return { body: lines.slice(0, end), tail: lines.slice(end) }
+  const tail = (lines[end - 1]?.match(/\r?\n$/)?.[0] ?? '') + lines.slice(end).join('')
+  return { body: lines.slice(0, end), tail, newline: markdown.match(/\r?\n/)?.[0] ?? '\n' }
 }
 
-function findHeadings(body: string[]): HeadingInfo[] {
+function findHeadings(markdown: string): HeadingInfo[] {
   const headings: HeadingInfo[] = []
-  // 围栏代码块里的 "# xxx" 是代码,不是标题
-  let fence: { char: string; length: number } | null = null
-
-  body.forEach((line, index) => {
-    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line)
-    if (fence) {
-      if (fenceMatch) {
-        const marker = fenceMatch[1]!
-        const rest = line.slice(fenceMatch[0].length).trim()
-        if (marker[0] === fence.char && marker.length >= fence.length && rest === '') {
-          fence = null
-        }
-      }
-      return
-    }
-    if (fenceMatch) {
-      const marker = fenceMatch[1]!
-      fence = { char: marker[0]!, length: marker.length }
-      return
-    }
-
-    const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*)$/.exec(line)
-    if (!match) return
+  for (const node of markdownParser.parse(markdown).children) {
+    if (node.type !== 'heading' || !node.position) continue
     headings.push({
-      level: match[1]!.length,
-      text: (match[2] ?? '').trim(),
-      line: index
+      level: node.depth,
+      text: node.children.length
+        ? markdown.slice(node.children[0].position?.start.offset, node.children.at(-1)?.position?.end.offset)
+        : '',
+      line: node.position.start.line - 1
     })
-  })
-
+  }
   return headings
 }
 
 /** 解析出每个标题及其所辖的行范围 */
 export function parseSections(markdown: string): Section[] {
   const { body } = splitDocument(markdown)
-  const headings = findHeadings(body)
+  const headings = findHeadings(markdown)
 
   return headings.map((heading, index) => {
     let endLine = body.length
@@ -102,20 +86,29 @@ export function moveSection(
   // 目标落在源节内部说明拖进了自己的子标题,会造成结构自吞,直接拒绝
   if (target.line >= source.line && target.line < source.endLine) return markdown
 
-  const { body, tail } = splitDocument(markdown)
-  const block = body.slice(source.line, source.endLine)
+  const { body, tail, newline } = splitDocument(markdown)
+  const indices = body.map((_, index) => index)
+  const block = indices.slice(source.line, source.endLine)
   if (block.length === 0) return markdown
 
   let insertLine = placement === 'before' ? target.line : target.endLine
-  const remaining = [...body.slice(0, source.line), ...body.slice(source.endLine)]
+  const remaining = [...indices.slice(0, source.line), ...indices.slice(source.endLine)]
   if (insertLine >= source.endLine) insertLine -= block.length
   else if (insertLine > source.line) return markdown
 
-  const moved = [
+  const order = [
     ...remaining.slice(0, insertLine),
     ...block,
     ...remaining.slice(insertLine)
   ]
-  // 与编辑器保存时的尾部归一化保持一致,避免块末尾空行叠加出多余空行
-  return [...moved, ...tail].join('\n').replace(/\n+$/, '\n')
+  const headings = new Set(sections.map(section => section.line))
+  const moved = order.map((line, index) => {
+    const previous = order[index - 1]
+    const needsGap = index > 0 && previous + 1 !== line && headings.has(line)
+      && !/^ {0,3}#{1,6}(?:\s|$)/.test(body[line]) && body[previous].trim() !== ''
+    return (needsGap ? newline : '') + body[line]
+  })
+  while (moved.at(-1)?.trim() === '') moved.pop()
+  const last = moved.pop()!.replace(/\r?\n$/, '')
+  return moved.map(line => line.endsWith('\n') ? line : line + newline).join('') + last + tail
 }
