@@ -48,14 +48,15 @@ function fakeWindow(saveResult?: boolean): {
   send: ReturnType<typeof vi.fn>
   fireClose: () => { preventDefault: ReturnType<typeof vi.fn> }
 } {
-  const send = vi.fn((channel: string) => {
-    if (channel === 'app:save-request' && saveResult !== undefined) {
-      setTimeout(() => mocks.ipc.emit('app:save-result', {}, saveResult), 0)
+  const send = vi.fn((channel: string, requestId: number, mode: string) => {
+    if (channel === 'app:save-request' && (mode === 'check' || saveResult !== undefined)) {
+      setTimeout(() => mocks.ipc.emit('app:save-result', { sender: window.webContents }, mode === 'check' || saveResult, requestId), 0)
     }
   })
   const closeHandlers: Array<(event: { preventDefault: () => void }) => void> = []
   const window = {
-    webContents: { send },
+    webContents: { send, isCrashed: () => false },
+    isDestroyed: () => false,
     on: vi.fn((event: string, handler: (payload: { preventDefault: () => void }) => void) => {
       if (event === 'close') closeHandlers.push(handler)
     }),
@@ -85,7 +86,9 @@ it('取消关闭时不保存、不标记可关闭', async () => {
   updateDocState(window, '草稿.md', true)
   mocks.showMessageBox.mockResolvedValue({ response: 2 })
   expect(await confirmWindowCanClose(window)).toBe(false)
-  expect(send).not.toHaveBeenCalled()
+  expect(send).toHaveBeenCalledWith('app:save-request', expect.any(Number), 'check')
+  expect(send).not.toHaveBeenCalledWith('app:save-request', expect.any(Number), 'save')
+  expect(send).toHaveBeenCalledWith('app:close-cancelled')
   expect(mocks.showMessageBox).toHaveBeenCalledWith(
     window,
     expect.objectContaining({
@@ -102,7 +105,8 @@ it('不保存直接允许,并支持安装/退出场景自定义说明文案', as
   expect(
     await confirmWindowCanClose(window, { detail: '安装更新前是否保存这些修改?' })
   ).toBe(true)
-  expect(send).not.toHaveBeenCalled()
+  expect(send).toHaveBeenCalledWith('app:save-request', expect.any(Number), 'check')
+  expect(send).not.toHaveBeenCalledWith('app:save-request', expect.any(Number), 'save')
   expect(mocks.showMessageBox).toHaveBeenCalledWith(
     window,
     expect.objectContaining({ detail: '安装更新前是否保存这些修改?' })
@@ -114,7 +118,7 @@ it('保存成功才允许继续', async () => {
   updateDocState(window, '草稿.md', true)
   mocks.showMessageBox.mockResolvedValue({ response: 0 })
   expect(await confirmWindowCanClose(window)).toBe(true)
-  expect(send).toHaveBeenCalledWith('app:save-request')
+  expect(send).toHaveBeenCalledWith('app:save-request', expect.any(Number), 'save')
   expect(mocks.showMessageBox).toHaveBeenCalledTimes(1)
 })
 
@@ -124,12 +128,27 @@ it('保存失败或取消保存对话框时中止并提示', async () => {
   mocks.showMessageBox.mockResolvedValueOnce({ response: 0 })
   mocks.showMessageBox.mockResolvedValueOnce({ response: 0 })
   expect(await confirmWindowCanClose(window)).toBe(false)
-  expect(send).toHaveBeenCalledWith('app:save-request')
+  expect(send).toHaveBeenCalledWith('app:save-request', expect.any(Number), 'save')
   expect(mocks.showMessageBox).toHaveBeenCalledTimes(2)
   expect(mocks.showMessageBox).toHaveBeenLastCalledWith(
     window,
     expect.objectContaining({ message: '保存未完成' })
   )
+})
+
+it('过期回执和其他窗口的成功回执不能放行当前关窗', async () => {
+  const { window, send } = fakeWindow()
+  updateDocState(window, '草稿.md', true)
+  mocks.showMessageBox.mockResolvedValue({ response: 0 })
+  const closing = confirmWindowCanClose(window)
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith('app:save-request', expect.any(Number), 'save'))
+  const requestId = send.mock.calls.find(call => call[2] === 'save')?.[1]
+  if (requestId === undefined) throw new Error('未收到保存请求')
+  const sender = window.webContents
+  mocks.ipc.emit('app:save-result', { sender }, true, requestId - 1)
+  mocks.ipc.emit('app:save-result', { sender: {} }, true, requestId)
+  mocks.ipc.emit('app:save-result', { sender }, false, requestId)
+  expect(await closing).toBe(false)
 })
 
 it('安装流程失败后可撤销关闭确认,重新启用未保存拦截', async () => {

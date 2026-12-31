@@ -5,6 +5,8 @@
  * 标签按绝对路径唯一;未保存的新文档用临时 id 区分。
  */
 
+import { samePath } from '../utils/path'
+
 export const MAX_TABS = 20
 
 export interface TabState {
@@ -38,7 +40,7 @@ export class TabStore {
 
   /** 已打开同一路径时直接返回原标签,不新建 */
   findPath(path: string): TabState | null {
-    return this.#tabs.find(tab => tab.path === path) ?? null
+    return this.#tabs.find(tab => tab.path && samePath(tab.path, path)) ?? null
   }
 
   /** 新标签追加到末尾并激活;超过上限返回 null */

@@ -40,14 +40,15 @@ initAppearance()
 async function bootstrap(): Promise<void> {
   let activeDocument: DocumentState | null = null
   const editor = await createEditor(el('#editor-host'), SAMPLE_DOC, {
+    uploadImage: file => uploadImage(file),
     resolveImageUrl: async (src) => {
-      const documentPath = activeDocument?.path
+      const documentPath = activeDocument?.imagePath(src)
       if (!documentPath) return src
       const result = await window.api.resolveImageUrl(documentPath, src)
       return result.ok ? result.value : src
     },
     openImage: async (src) => {
-      const documentPath = activeDocument?.path
+      const documentPath = activeDocument?.imagePath(src)
       if (!documentPath) return
       const result = await window.api.openImage(documentPath, src)
       if (!result.ok) notify(`打开图片失败:${result.error}`)
@@ -77,7 +78,7 @@ async function bootstrap(): Promise<void> {
 
   // 大纲:滚动高亮与整节拖动都以编辑区为滚动容器
   const outline = new Outline(el('#outline'), editorPane, {
-    getMarkdown: () => editor.getMarkdown(),
+    getMarkdown: () => doc.currentContent,
     applyMarkdown: (markdown) => {
       editor.setMarkdown(markdown)
       renderCount()
@@ -114,8 +115,8 @@ async function bootstrap(): Promise<void> {
     bar: el('#tab-bar'),
     progress,
     notify,
-    save: () => bind.files.save(false),
-    scheduleAutoSave: () => bind.autoSave.schedule(),
+    save: id => bind.files.save(false, id),
+    scheduleAutoSave: id => bind.autoSave.schedule(id),
     reportState: names => {
       window.api.setDocumentState(doc.name, doc.dirty, names)
       drafts?.sync()
@@ -167,11 +168,13 @@ async function bootstrap(): Promise<void> {
   bind.autoSave = autoSave
 
   let imageDirectory: string | null = null
+  let imageOrigins = doc.pendingImages
   // 文档状态驱动标题栏、状态栏与大纲标题
   doc.subscribe((snapshot) => {
     const directory = snapshot.path ? dirName(snapshot.path) ?? '' : null
-    if (editor.getMode() === 'markdown' && directory !== imageDirectory) {
+    if (editor.getMode() === 'markdown' && (directory !== imageDirectory || imageOrigins !== doc.pendingImages)) {
       imageDirectory = directory
+      imageOrigins = doc.pendingImages
       editor.refreshImageUrls?.()
     }
     syncTableMenuState()
@@ -203,12 +206,13 @@ async function bootstrap(): Promise<void> {
   editor.onChange(renderCount)
   editor.onChange(drafts.changed)
   editor.onChange(scheduleOutlineRefresh)
-  editor.onChange(bind.autoSave.schedule)
-  bindImagePaste({
+  editor.onChange(() => bind.autoSave.schedule())
+  const uploadImage = bindImagePaste({
     editor,
     host: editorPane,
     notify,
     documentPath: () => doc.path,
+    activeId: tabs.activeId,
     ensureSaved: () => files.save(false),
     afterInsert: () => {
       renderCount()
@@ -233,7 +237,7 @@ async function bootstrap(): Promise<void> {
   })
   resetSearch = searchBar.reset
 
-  const ai = createAiPanelWiring(editor, doc, notify, { tabs })
+  const ai = createAiPanelWiring(editor, doc, notify, { tabs, exportContent: files.exportContent })
   bind.ai = ai
 
   window.api.onAutoSaveChanged((enabled) => {

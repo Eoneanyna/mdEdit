@@ -20,6 +20,12 @@ function normalize(fullPath: string): string {
   return fullPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 }
 
+export function samePath(left: string | null, right: string | null): boolean {
+  if (left === null || right === null) return left === right
+  if (window.api?.platform === 'win32' || /^[a-z]:[\\/]/i.test(left)) return normalize(left) === normalize(right)
+  return left === right
+}
+
 /**
  * targetPath 是否位于 rootPath 目录内(含其自身)。
  * 用于判断双击打开的文件能不能在现有文件树里找到。

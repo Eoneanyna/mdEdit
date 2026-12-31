@@ -20,6 +20,16 @@ export type {
 /** 写入前发现原文件已变化或不在原处，保留本地草稿交给用户处理。 */
 export const FILE_CONFLICT = 'FILE_CONFLICT'
 
+export type ImageOrigins = Array<[url: string, source: string]>
+export type CloseSaveMode = 'check' | 'save'
+export type FileWriteContext = HistoryScope | {
+  kind: 'copy'
+  imageSource?: string
+  pendingImages?: ImageOrigins
+  exclusive?: boolean
+  scope?: HistoryScope
+}
+
 /** 主进程菜单向渲染进程派发的动作。每一项都必须在渲染层有对应实现 */
 export type MenuChannel =
   | 'menu:file-new'
@@ -229,7 +239,7 @@ export interface RendererApi {
   /** 用系统默认程序打开文档内的图片 */
   openImage: (documentPath: string, relativePath: string) => Promise<Result<null>>
   /** 写入文本内容 */
-  writeFile: (filePath: string, content: string, expectedContent?: string, scope?: HistoryScope) => Promise<Result<null>>
+  writeFile: (filePath: string, content: string, expectedContent?: string, context?: FileWriteContext) => Promise<Result<null>>
 
   /** 在目录下新建文件,返回新文件路径 */
   createFile: (dirPath: string, name: string) => Promise<Result<string>>
@@ -292,8 +302,9 @@ export interface RendererApi {
    * 关闭窗口前主进程请求保存。处理完毕后必须调用 replySaveResult,
    * 否则主进程会在超时后按「保存失败」处理。
    */
-  onSaveRequest: (handler: () => void) => () => void
-  replySaveResult: (saved: boolean) => void
+  onSaveRequest: (handler: (requestId: number, mode: CloseSaveMode) => void) => () => void
+  onCloseCancelled: (handler: () => void) => () => void
+  replySaveResult: (saved: boolean, requestId: number) => void
 
   /** 监听指定文件的外部改动;传 null 停止监听 */
   watchFiles: (filePaths: string[]) => void

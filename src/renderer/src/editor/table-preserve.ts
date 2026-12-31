@@ -1,7 +1,5 @@
-import type { Root, RootContent, Table } from 'mdast'
-import remarkGfm from 'remark-gfm'
-import remarkParse from 'remark-parse'
-import { unified } from 'unified'
+import type { Table } from 'mdast'
+import { markdownParser } from '@shared/markdown-references'
 
 export interface TableBlock {
   start: number
@@ -9,8 +7,6 @@ export interface TableBlock {
   source: string
   signature: string
 }
-
-const parser = unified().use(remarkParse).use(remarkGfm)
 
 function sanitizeAst(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sanitizeAst)
@@ -26,9 +22,9 @@ function sanitizeAst(value: unknown): unknown {
 }
 
 function tablesOf(markdown: string): Array<{ node: Table; start: number; end: number }> {
-  const tree = parser.parse(markdown) as Root
+  const tree = markdownParser.parse(markdown)
   const tables: Array<{ node: Table; start: number; end: number }> = []
-  for (const child of tree.children as RootContent[]) {
+  for (const child of tree.children) {
     if (child.type !== 'table' || !child.position) continue
     const start = child.position.start.offset
     const end = child.position.end.offset

@@ -78,7 +78,7 @@ export const APP_SHELL_HTML = `
         <button id="save-state" title="保存文档">${icon('check')}<span id="save-label"></span></button>
         <span id="status-path">未命名</span>
         <span id="status-mode" hidden>纯文本</span>
-        <button id="btn-history" title="草稿与版本历史" aria-label="草稿与版本历史">${icon('history')}<span>历史</span></button>
+        <button id="btn-history" title="对比草稿或保存前版本，另存副本恢复" aria-label="恢复草稿与历史版本">${icon('history')}<span>历史版本</span></button>
         <button id="btn-source" title="查看将保存的 Markdown 源码">${icon('source')}源码</button>
         <span id="status-count">—</span>
         <span class="status__hint" id="status-hint" role="status"></span>

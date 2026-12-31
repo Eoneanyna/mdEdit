@@ -42,7 +42,7 @@ function wiring(active: string, activate: (id: string) => Promise<void>) {
     getMarkdown: () => '重点\n',
     revealSource: () => 'exact' as const
   } as unknown as EditorHandle
-  createAiPanelWiring(editor, doc, () => {}, { tabs: tabs as unknown as TabManager })
+  createAiPanelWiring(editor, doc, () => {}, { tabs: tabs as unknown as TabManager, exportContent: vi.fn() })
 }
 
 it('activates the source tab before revealing a citation', async () => {
@@ -58,7 +58,7 @@ it('refuses a citation whose document is not open', async () => {
   const tabs = { tabs: () => [], activeId: () => null, activate }
   const doc = { path: null, name: '未命名.md', dirty: false } as DocumentState
   const editor = { getMarkdown: () => '', revealSource: () => 'exact' as const } as unknown as EditorHandle
-  createAiPanelWiring(editor, doc, () => {}, { tabs: tabs as unknown as TabManager })
+  createAiPanelWiring(editor, doc, () => {}, { tabs: tabs as unknown as TabManager, exportContent: vi.fn() })
 
   await expect(captured.reveal!(source)).rejects.toThrow('尚未打开')
   expect(activate).not.toHaveBeenCalled()

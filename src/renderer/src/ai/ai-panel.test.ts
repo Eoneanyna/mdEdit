@@ -28,6 +28,7 @@ async function mount(localOnly = false) {
   const container = document.createElement('div')
   document.body.append(container)
   createAiPanel(container, {
+    exportContent: vi.fn(),
     getWorkspace: async () => 'D:/notes',
     getContext: vi.fn(),
     revealContext: vi.fn()

@@ -15,6 +15,19 @@ export function isRelativeLink(href: string): boolean {
   return !!value && !/^(?:[a-z][\w+.-]*:|[\\/])/i.test(value)
 }
 
+export function imageResourceKey(href: string, windows: boolean): string {
+  if (!isRelativeLink(href)) return href
+  let path: string
+  try { path = splitRelativeLink(href).path } catch { return href }
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..' && parts.length && parts.at(-1) !== '..') parts.pop()
+    else parts.push(part)
+  }
+  return windows ? parts.join('/').toLowerCase() : parts.join('/')
+}
+
 /** 先按未转义的 #、? 切分，避免把文件名中的 %23 误当作标题锚点。 */
 export function splitRelativeLink(href: string): { path: string; anchor: string } {
   if (typeof href !== 'string' || href.length > 4096 || !isRelativeLink(href)) throw new Error('仅支持工作区内的相对链接')

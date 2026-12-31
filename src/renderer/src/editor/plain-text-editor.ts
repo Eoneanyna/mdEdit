@@ -3,6 +3,7 @@ import type { CitationMatch } from './citation'
 import type { AiSource } from '@shared/ipc'
 import { findTextMatches, type TextMatch } from '../search/text-match'
 import type { SearchSnapshot } from '../search/search-plugin'
+import { PlainTextHistory } from './plain-text-history'
 
 type Eol = '\n' | '\r\n' | '\r'
 
@@ -34,6 +35,7 @@ export class PlainTextEditor {
   #textarea: HTMLTextAreaElement
   #backdrop: HTMLDivElement
   #eol: Eol = '\n'
+  #history = new PlainTextHistory('')
   #query = ''
   #matches: TextMatch[] = []
   #index = 0
@@ -56,7 +58,20 @@ export class PlainTextEditor {
     this.#textarea.spellcheck = false
 
     this.element.append(this.#backdrop, this.#textarea)
+    this.#textarea.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return
+      const key = event.key.toLowerCase()
+      if (key !== 'z' && key !== 'y') return
+      event.preventDefault()
+      this.#moveHistory(key === 'y' || event.shiftKey)
+    })
+    this.#textarea.addEventListener('beforeinput', event => {
+      if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return
+      event.preventDefault()
+      this.#moveHistory(event.inputType === 'historyRedo')
+    })
     this.#textarea.addEventListener('input', () => {
+      this.#history.record(this.#textarea.value)
       if (this.#query) this.#rebuild(this.#index)
       else this.#renderHighlights()
       this.#onInput(this.getContent())
@@ -91,9 +106,29 @@ export class PlainTextEditor {
   setContent(content: string): void {
     this.#eol = detectEol(content)
     this.#textarea.value = toEditingText(content)
+    this.#history = new PlainTextHistory(this.#textarea.value)
     if (this.#query) this.#rebuild(0)
     else this.#renderHighlights()
     this.#syncScroll()
+  }
+
+  captureSession(): () => void {
+    const history = this.#history
+    const eol = this.#eol
+    return () => {
+      this.#history = history
+      this.#eol = eol
+      this.#textarea.value = history.value
+      this.search.clear()
+    }
+  }
+
+  #moveHistory(forward: boolean): void {
+    const cursor = this.#history.move(forward)
+    if (cursor === undefined) return
+    this.#textarea.value = this.#history.value
+    this.setCursor(cursor)
+    this.#textarea.dispatchEvent(new Event('input', { bubbles: true }))
   }
 
   getContent(): string {
@@ -192,6 +227,7 @@ export class PlainTextEditor {
     if (!match) return this.#snapshot()
     const index = this.#index
     this.#textarea.setRangeText(replacement, match.from, match.to, 'end')
+    this.#history.record(this.#textarea.value)
     this.#rebuild(index)
     this.#reveal()
     this.#onInput(this.getContent())
@@ -207,6 +243,7 @@ export class PlainTextEditor {
       next = next.slice(0, match.from) + replacement + next.slice(match.to)
     }
     this.#textarea.value = next
+    this.#history.record(next)
     this.#rebuild(0)
     this.#onInput(this.getContent())
     return count

@@ -53,6 +53,7 @@ function setup(): {
   } as unknown as RendererApi
 
   const deps = {
+    exportContent: vi.fn(),
     getWorkspace: async () => null,
     getContext: async () => { throw new Error('本用例不使用文档上下文') },
     revealContext: async () => {}

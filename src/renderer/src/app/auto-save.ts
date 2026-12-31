@@ -1,7 +1,7 @@
 /** 自动保存:停止输入 2 秒后落盘;未落盘的新文档跳过,避免弹出另存为打断输入。 */
 
 export interface AutoSave {
-  schedule: () => void
+  schedule: (id?: string) => void
   setEnabled: (enabled: boolean) => void
 }
 
@@ -13,9 +13,8 @@ export function createAutoSave(
   let enabled = false
   const timers = new Map<string, number>()
 
-  const schedule = (): void => {
+  const schedule = (id = activeId()): void => {
     if (!enabled) return
-    const id = activeId()
     if (!id) return
     window.clearTimeout(timers.get(id))
     timers.set(id, window.setTimeout(() => {

@@ -20,7 +20,7 @@ import {
 import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state'
 import { isInTable } from '@milkdown/kit/prose/tables'
 import type { EditorView, NodeView, NodeViewConstructor } from '@milkdown/kit/prose/view'
-import { $prose, addTimer, replaceAll } from '@milkdown/kit/utils'
+import { $prose, addTimer } from '@milkdown/kit/utils'
 import { displayWidth } from './display-width'
 import type { AiSource } from '@shared/ipc'
 import { revealCitation, type CitationMatch } from './citation'
@@ -47,7 +47,7 @@ import {
   acceptedPassages, applyMarkdownRewrite, markdownPassages, samePassages, selectedBounds,
   textPassages, textReplacement, type RewriteEditor
 } from './rewrite'
-import { extractTableBlocks, preserveOriginalTables, type TableBlock } from './table-preserve'
+import { createMarkdownSession } from './markdown-session'
 import {
   alignTableColumns,
   deleteSelection,
@@ -68,14 +68,6 @@ export interface EditorHooks {
   resolveImageUrl?: (src: string) => Promise<string>
   /** 点击图片时用系统默认程序打开原始文件 */
   openImage?: (src: string) => void | Promise<void>
-}
-
-/**
- * 序列化器总会在文档末尾补换行,数量与原文未必一致。
- * 统一收敛为单个换行,避免「打开后直接保存」也把文件改掉。
- */
-function normalizeTail(markdown: string): string {
-  return markdown.replace(/\n+$/, '\n')
 }
 
 /** 在指定位置插入图片块;位置越界时夹到文档范围内 */
@@ -106,7 +98,7 @@ export interface EditorSearch {
 
 export interface EditorHandle {
   /** 取当前文档的 Markdown 源码 */
-  getMarkdown: () => string
+  getMarkdown: (format?: 'source') => string
   /** 取当前文档的纯文本内容(用于字数统计) */
   getText: () => string
   /** 切换 Markdown / 纯文本模式 */
@@ -123,7 +115,9 @@ export interface EditorHandle {
   /** 查找替换 */
   search: EditorSearch
   /** 整篇替换内容,用于切换文件与大纲拖动 */
-  setMarkdown: (markdown: string) => void
+  setMarkdown: (markdown: string, newDocument?: boolean) => void
+  captureSession?: () => (() => void) | undefined
+  imageHistory?: () => ReadonlySet<string>
   /** 订阅内容变化 */
   onChange: (handler: MarkdownChangeHandler) => void
   /** 让编辑区取得焦点 */
@@ -160,11 +154,17 @@ export async function createEditor(
   defaultValue: string,
   hooks: EditorHooks = {}
 ): Promise<EditorHandle> {
+  let uploads = 0
+  let refreshPending = false
   const uploadImage = async (file: File): Promise<string> => {
     if (!hooks.uploadImage) throw new Error('当前文档不支持插入图片')
-    const result = await hooks.uploadImage(file)
-    if (!result) throw new Error('图片未保存')
-    return result
+    uploads++
+    try {
+      return await hooks.uploadImage(file) ?? ''
+    } finally {
+      uploads--
+      if (!uploads && refreshPending) requestAnimationFrame(refreshImageUrls)
+    }
   }
   const proxyImageUrl = async (url: string): Promise<string> => {
     if (!hooks.resolveImageUrl || /^(?:[a-z]+:|data:|blob:|#|\/)/i.test(url)) return url
@@ -178,9 +178,6 @@ export async function createEditor(
   const tableMenuListeners: Array<(inTable: boolean) => void> = []
   let mode: EditorMode = 'markdown'
   let revision = 0
-  let originalTables: TableBlock[] = extractTableBlocks(defaultValue)
-  let tableCacheInput: string | null = null
-  let tableCacheOutput = ''
   const changeHandlers: MarkdownChangeHandler[] = []
   // 编辑器内部拖动一律按「剪切」处理
   const moveDrag = createMoveDragProps()
@@ -188,6 +185,7 @@ export async function createEditor(
   const crepe = new Crepe({
     root,
     defaultValue,
+    preserveSource: true,
     features: {
       [Crepe.Feature.AI]: false,
       [Crepe.Feature.Latex]: false
@@ -314,10 +312,17 @@ export async function createEditor(
   crepe.editor.use(createFormatPainterPlugin((active) => painterListener(active)))
   crepe.editor.use(
     $prose(() => new Plugin({
-      key: new PluginKey('MDEDIT_TABLE_MENU_STATE'),
+      key: new PluginKey('MDEDIT_EDITOR_STATE'),
       view: () => ({
         update: (currentView, prevState) => {
-          if (currentView.state.doc !== prevState.doc) revision++
+          if (currentView.state.doc !== prevState.doc) {
+            const update = ++revision
+            queueMicrotask(() => {
+              if (update !== revision || currentView.isDestroyed || mode !== 'markdown') return
+              const content = getMarkdown('source')
+              for (const handler of changeHandlers) handler(content)
+            })
+          }
           if (currentView.state.selection === prevState.selection && currentView.state.doc === prevState.doc) return
           const inside = isInTable(currentView.state)
           for (const listener of tableMenuListeners) listener(inside)
@@ -331,6 +336,12 @@ export async function createEditor(
   const ctx: Ctx = crepe.editor.action((c) => c)
   const view = ctx.get(editorViewCtx)
   const imageBlockView = view.props.nodeViews?.['image-block']
+  function refreshImageUrls(): void {
+    refreshPending = uploads > 0
+    if (refreshPending || view.isDestroyed || mode !== 'markdown' || !imageBlockView) return
+    if (!view.dom.querySelector('.milkdown-image-block, .milkdown-image-inline')) return
+    view.setProps({ nodeViews: { ...view.props.nodeViews, 'image-block': (...args) => imageBlockView(...args) } })
+  }
 
   // P-2：Crepe 工具栏的删除/对齐按钮在 pointerdown 时动态从 commandsCtx 取命令,
   // 这里把两个命令替换为共享事务层,使右键、Crepe 工具栏与原生菜单规则一致。
@@ -372,26 +383,11 @@ export async function createEditor(
   })
   root.appendChild(plainEditor.element)
 
-  crepe.on((listener) => {
-    listener.markdownUpdated((_ctx, markdown) => {
-      if (mode !== 'markdown') return
-      const content = normalizeTail(markdown)
-      for (const handler of changeHandlers) handler(content)
-    })
-  })
-
   const withView = <T,>(fn: (view: EditorView) => T): T =>
     crepe.editor.action((c) => fn(c.get(editorViewCtx)))
 
-  const getMarkdown = (): string => {
-    if (mode === 'text') return plainEditor.getContent()
-    const normalized = normalizeTail(crepe.getMarkdown())
-    if (originalTables.length === 0) return normalized
-    if (tableCacheInput === normalized) return tableCacheOutput
-    tableCacheOutput = preserveOriginalTables(originalTables, normalized)
-    tableCacheInput = normalized
-    return tableCacheOutput
-  }
+  const session = createMarkdownSession(ctx, defaultValue)
+  const getMarkdown = (format?: 'source'): string => mode === 'text' ? plainEditor.getContent() : session.read(format === 'source')
 
   const rewrite: RewriteEditor = {
     capture: bounds => {
@@ -467,21 +463,26 @@ export async function createEditor(
         : withView((currentView) => clearSearch(currentView))
     },
 
-    setMarkdown: (markdown) => {
+    imageHistory: session.imageHistory,
+    captureSession: () => {
+      const restore = mode === 'text' ? plainEditor.captureSession() : session.capture()
+      return () => {
+        restore()
+        revision++
+      }
+    },
+
+    setMarkdown: (markdown, newDocument = false) => {
       revision++
       if (mode === 'text') {
         plainEditor.setContent(markdown)
         return
       }
-      originalTables = extractTableBlocks(markdown)
-      tableCacheInput = null
-      crepe.editor.action(replaceAll(markdown))
+      session.replace(markdown, newDocument)
+      if (newDocument) revision++
     },
 
-    refreshImageUrls: () => {
-      if (mode !== 'markdown' || !imageBlockView || !view.dom.querySelector('.milkdown-image-block, .milkdown-image-inline')) return
-      view.setProps({ nodeViews: { ...view.props.nodeViews, 'image-block': (...args) => imageBlockView(...args) } })
-    },
+    refreshImageUrls,
 
     onChange: (handler) => {
       changeHandlers.push(handler)

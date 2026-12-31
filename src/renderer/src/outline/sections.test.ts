@@ -39,6 +39,30 @@ describe('大纲节解析', () => {
 })
 
 describe('大纲整节移动', () => {
+  it('移动末节正文与下划线式标题相邻时不吞并正文', () => {
+    const source = 'First\n=====\n\n# Second\n\n正文\n'
+    const moved = '# Second\n\n正文\n\nFirst\n=====\n'
+    expect(moveSection(source, 1, 0, 'before')).toBe(moved)
+    expect(moveSection(source, 0, 1, 'after')).toBe(moved)
+    expect(parseSections(moved).map(section => section.text)).toEqual(['Second', 'First'])
+  })
+
+  it('下划线式标题与井号标题混排可移动且保留原文', () => {
+    const first = 'First\r\n=====\r\n\r\nChild\r\n-----\r\n\r\n'
+    const second = '# Second\r\n\r\n'
+    const last = '# Last\r\n'
+    const source = first + second + last
+    expect(parseSections(source).map(section => section.text)).toEqual(['First', 'Child', 'Second', 'Last'])
+    expect(moveSection(source, 2, 0, 'before')).toBe(second + first + last)
+  })
+
+  it.each(['', '\r\n', '\r\n\r\n'])('CRLF 文档保留父子层级、围栏和原始结尾 %j', tail => {
+    const first = '# First\r\n\r\n## Child\r\n\r\n```md\r\n# Code\r\n```'
+    const last = '# Last\r\n\r\n正文'
+    const source = first + '\r\n' + last + tail
+    expect(parseSections(source).map(section => section.text)).toEqual(['First', 'Child', 'Last'])
+    expect(moveSection(source, 0, 2, 'after')).toBe(last + '\r\n' + first + tail)
+  })
   it('把二级 b 连同三级 c 与正文拖到一级 a 之前,标题级别保持不变', () => {
     const next = moveSection(DOC, 1, 0, 'before')
     expect(next).toBe(

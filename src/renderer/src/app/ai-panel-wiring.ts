@@ -10,6 +10,7 @@ import type { EditorHandle } from '../editor/editor'
 import type { DocumentState } from '../state/document'
 import { el } from './dom'
 import type { TabManager } from './tab-manager'
+import type { FileActions } from './file-actions'
 
 export interface AiPanelWiring {
   toggle: (force?: boolean, page?: 'chat' | 'rewrite') => void
@@ -17,6 +18,7 @@ export interface AiPanelWiring {
 }
 
 export interface AiPanelWiringOptions {
+  exportContent: FileActions['exportContent']
   tabs?: TabManager
 }
 
@@ -24,9 +26,10 @@ export function createAiPanelWiring(
   editor: EditorHandle,
   doc: DocumentState,
   notify: (message: string) => void,
-  options: AiPanelWiringOptions = {}
+  options: AiPanelWiringOptions
 ): AiPanelWiring {
   const panel = createAiPanel(el('#ai-panel'), {
+    exportContent: options.exportContent,
     getWorkspace: () => window.api.getWorkspacePath(),
     getContext: async (kind, allowUnsaved) => {
       const content = editor.getMarkdown()
