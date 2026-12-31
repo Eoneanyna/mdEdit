@@ -178,10 +178,16 @@ test('切换纯文本标签仍保留各自的撤销和重做', async () => {
       await win.evaluate(file => window.__actions.openPath(file), join(root, name))
       await input.focus()
     }
+    const appendText = async (text: string) => {
+      await input.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(field.value.length, field.value.length))
+      await win.keyboard.insertText(text)
+    }
     await select('甲.txt')
-    await append(win, '改')
+    await appendText('改')
+    await expect(input).toHaveValue('甲改')
     await select('乙.txt')
-    await append(win, '新')
+    await appendText('新')
+    await expect(input).toHaveValue('乙新')
     await select('甲.txt')
     await win.keyboard.press('ControlOrMeta+z')
     await expect(input).toHaveValue('甲')
